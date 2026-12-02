@@ -154,6 +154,7 @@ export function createInput(opts = {}) {
     flaps: 0, gearDown: false, parkingBrake: false, speedbrake: false, mouseGun: false,
     mx: 0, my: 0, lastMouseMove: -1e9, brake: 0,
     xp: 0, xr: 0, xy: 0, xb: 0,         // entradas externas (palancas de VR)
+    jp: 0, jr: 0, jy: 0, jOn: false, jThr: null, // joystick / mando (src/input/gamepad.js)
     stab: 1,
   };
   const look = { dyaw: 0, dpitch: 0, zoom: 0, active: false, yaw: 0, pitch: 0 };
@@ -169,7 +170,9 @@ export function createInput(opts = {}) {
     return () => { const l = listeners.get(name); const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); };
   };
 
+  const jHeld = {};
   const releaseAll = () => {
+    for (const k of Object.keys(jHeld)) delete jHeld[k];
     down.clear();
     for (const k of Object.keys(held)) held[k] = 0;
     rightDown = false; look.active = false; st.mx = 0; st.my = 0; st.mouseGun = false;
@@ -329,7 +332,9 @@ export function createInput(opts = {}) {
       c.pitch = clamp(expo(st.pitch, ex.pitch) + mp + st.xp, -1, 1);
       c.roll = clamp(expo(st.roll, ex.roll) + mr + st.xr, -1, 1);
       c.mouseStick = settings.mouseStick; c.mouseLocked = locked; c.stickX = st.mx; c.stickY = st.my;
-      c.yaw = clamp(expo(st.yaw, ex.yaw) + st.xy, -1, 1);
+      c.pitch = clamp(c.pitch + st.jp, -1, 1); c.roll = clamp(c.roll + st.jr, -1, 1);
+      c.joystick = st.jOn;
+      c.yaw = clamp(expo(st.yaw, ex.yaw) + st.xy + st.jy, -1, 1);
       c.throttle = st.throttle;
       c.flaps = st.flaps;
       c.gearDown = st.gearDown;
@@ -363,6 +368,28 @@ export function createInput(opts = {}) {
     setAssist(a) { if (a) st.stab = clamp(fin(a.stabilityAug, st.stab), 0, 1); },
     /** Entrada externa (mandos de VR): palanca en [-1,1] y freno en [0,1]; se suma a la del teclado. */
     setExternal({ pitch = 0, roll = 0, yaw = 0, brake = 0 } = {}) { st.xp = clamp(fin(pitch, 0), -1, 1); st.xr = clamp(fin(roll, 0), -1, 1); st.xy = clamp(fin(yaw, 0), -1, 1); st.xb = clamp(fin(brake, 0), 0, 1); },
+    /**
+     * Joystick / mando (ver src/input/gamepad.js → poll()): ejes que se suman al teclado y al mouse; acelerador absoluto
+     * (solo cuando la palanca de gases se mueve, así W/S siguen sirviendo); botones con el mismo efecto que sus teclas:
+     * las acciones 'hold' se mantienen mientras el botón está apretado y las 'press' se disparan al apretarlo.
+     */
+    applyJoystick(j) {
+      if (!j || !j.connected) { st.jp = st.jr = st.jy = 0; st.jOn = false; for (const id of Object.keys(jHeld)) { held[id] = Math.max(0, (held[id] || 0) - 1); delete jHeld[id]; } return; }
+      st.jOn = true;
+      st.jp = clamp(fin(j.pitch, 0), -1, 1); st.jr = clamp(fin(j.roll, 0), -1, 1); st.jy = clamp(fin(j.yaw, 0), -1, 1);
+      if (j.throttle !== null && j.throttle !== undefined && Number.isFinite(+j.throttle)) {
+        if (st.jThr === null || Math.abs(j.throttle - st.jThr) > 0.004) { st.throttle = clamp(+j.throttle, 0, 1); st.jThr = +j.throttle; }
+      } else st.jThr = null;
+      if (!enabled) return;
+      const holds = j.holds || new Set();
+      for (const a of ACTIONS) {
+        if (a.kind !== 'hold') continue;
+        const on = holds.has(a.id);
+        if (on && !jHeld[a.id]) { held[a.id] = (held[a.id] || 0) + 1; jHeld[a.id] = true; }
+        else if (!on && jHeld[a.id]) { held[a.id] = Math.max(0, (held[a.id] || 0) - 1); delete jHeld[a.id]; }
+      }
+      for (const id of j.pressed || []) if (PRESS.has(id)) doPress(id);
+    },
     /** Dispara una acción de tipo 'press' (tren, flaps, missile…) como si fuera la tecla. 'airbrake' es alias de 'speedbrake'. */
     press(id) { if (id === 'airbrake') id = 'speedbrake'; if (PRESS.has(id)) doPress(id); },
     get state() { return { throttle: st.throttle, nozzleCmd: 0 }; },   // nozzleCmd: solo para src/xr/mapping.js (heredado; siempre 0)

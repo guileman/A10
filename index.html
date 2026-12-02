@@ -93703,6 +93703,12 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
       xy: 0,
       xb: 0,
       // entradas externas (palancas de VR)
+      jp: 0,
+      jr: 0,
+      jy: 0,
+      jOn: false,
+      jThr: null,
+      // joystick / mando (src/input/gamepad.js)
       stab: 1
     };
     const look = { dyaw: 0, dpitch: 0, zoom: 0, active: false, yaw: 0, pitch: 0 };
@@ -93724,7 +93730,9 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         if (i >= 0) l.splice(i, 1);
       };
     };
+    const jHeld = {};
     const releaseAll = () => {
+      for (const k of Object.keys(jHeld)) delete jHeld[k];
       down.clear();
       for (const k of Object.keys(held)) held[k] = 0;
       rightDown = false;
@@ -93947,7 +93955,10 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         c.mouseLocked = locked;
         c.stickX = st.mx;
         c.stickY = st.my;
-        c.yaw = clamp3(expo2(st.yaw, ex.yaw) + st.xy, -1, 1);
+        c.pitch = clamp3(c.pitch + st.jp, -1, 1);
+        c.roll = clamp3(c.roll + st.jr, -1, 1);
+        c.joystick = st.jOn;
+        c.yaw = clamp3(expo2(st.yaw, ex.yaw) + st.xy + st.jy, -1, 1);
         c.throttle = st.throttle;
         c.flaps = st.flaps;
         c.gearDown = st.gearDown;
@@ -93999,6 +94010,46 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         st.xr = clamp3(fin(roll, 0), -1, 1);
         st.xy = clamp3(fin(yaw, 0), -1, 1);
         st.xb = clamp3(fin(brake, 0), 0, 1);
+      },
+      /**
+       * Joystick / mando (ver src/input/gamepad.js → poll()): ejes que se suman al teclado y al mouse; acelerador absoluto
+       * (solo cuando la palanca de gases se mueve, así W/S siguen sirviendo); botones con el mismo efecto que sus teclas:
+       * las acciones 'hold' se mantienen mientras el botón está apretado y las 'press' se disparan al apretarlo.
+       */
+      applyJoystick(j) {
+        if (!j || !j.connected) {
+          st.jp = st.jr = st.jy = 0;
+          st.jOn = false;
+          for (const id of Object.keys(jHeld)) {
+            held[id] = Math.max(0, (held[id] || 0) - 1);
+            delete jHeld[id];
+          }
+          return;
+        }
+        st.jOn = true;
+        st.jp = clamp3(fin(j.pitch, 0), -1, 1);
+        st.jr = clamp3(fin(j.roll, 0), -1, 1);
+        st.jy = clamp3(fin(j.yaw, 0), -1, 1);
+        if (j.throttle !== null && j.throttle !== void 0 && Number.isFinite(+j.throttle)) {
+          if (st.jThr === null || Math.abs(j.throttle - st.jThr) > 4e-3) {
+            st.throttle = clamp3(+j.throttle, 0, 1);
+            st.jThr = +j.throttle;
+          }
+        } else st.jThr = null;
+        if (!enabled) return;
+        const holds = j.holds || /* @__PURE__ */ new Set();
+        for (const a of ACTIONS) {
+          if (a.kind !== "hold") continue;
+          const on2 = holds.has(a.id);
+          if (on2 && !jHeld[a.id]) {
+            held[a.id] = (held[a.id] || 0) + 1;
+            jHeld[a.id] = true;
+          } else if (!on2 && jHeld[a.id]) {
+            held[a.id] = Math.max(0, (held[a.id] || 0) - 1);
+            delete jHeld[a.id];
+          }
+        }
+        for (const id of j.pressed || []) if (PRESS.has(id)) doPress(id);
       },
       /** Dispara una acción de tipo 'press' (tren, flaps, missile…) como si fuera la tecla. 'airbrake' es alias de 'speedbrake'. */
       press(id) {
@@ -94578,6 +94629,33 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
 .hz table{border-collapse:collapse;width:100%;font-size:13px}.hz td,.hz th{padding:4px 8px;border-bottom:1px solid var(--ln);text-align:left}
 .hz th{color:var(--a);font-weight:600;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
 .hz svg.rwy{width:100%;height:auto;display:block;background:#0b120e;border:1px solid var(--ln);border-radius:4px}
+
+.hz-jbar{position:relative;height:12px;background:#0b120e;border:1px solid var(--ln);border-radius:3px;overflow:hidden;min-width:120px;flex:1}
+.hz-jbar::after{content:'';position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--ln)}
+.hz-jbar.uni::after{display:none}
+.hz-jbar i{position:absolute;top:0;bottom:0;background:var(--g);opacity:.85}
+.hz-jbar u{position:absolute;top:-1px;bottom:-1px;width:2px;margin-left:-1px;display:none}
+.hz-jbar u.mn,.hz-jbar u.mx{background:#ffb347}.hz-jbar u.ce{background:#fff}
+.hz-joy-axis{border:1px solid var(--ln);border-radius:5px;padding:10px 12px;margin:8px 0;background:rgba(10,18,14,.6)}
+.hz-joy-axis .top{display:flex;align-items:center;gap:12px}
+.hz-joy-axis .top b{min-width:250px;font-weight:600}
+.hz-joy-axis .top .v{min-width:58px;text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--g)}
+.hz-joy-axis .ctl{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}
+.hz-joy-axis .ctl select{width:auto;min-width:130px}
+.hz-joy-axis .ctl .hz-btn{padding:6px 12px}
+.hz-joy-axis .ctl .raw{opacity:.7;font-family:ui-monospace,Menlo,Consolas,monospace}
+.hz-joy-axis .tune{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:6px 12px;align-items:center;margin-top:8px;font-size:13px;opacity:.95}
+.hz-joy-raw .r{display:grid;grid-template-columns:60px 1fr 70px;gap:10px;align-items:center;margin:4px 0;font-size:13px}
+.hz-joy-raw .v{font-family:ui-monospace,Menlo,Consolas,monospace;text-align:right}
+.hz-joy-btns{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.hz-joy-btns .dot{min-width:28px;height:28px;border-radius:14px;border:1px solid var(--ln);display:inline-flex;align-items:center;justify-content:center;font-size:12px;background:#0b120e}
+.hz-joy-btns .dot.on{background:var(--g);color:#06120b;font-weight:700}
+.hz-joy-bt{display:flex;gap:6px;align-items:stretch}.hz-joy-bt .hz-key{flex:1}
+.hz-x{font:inherit;color:var(--tx);background:#16211b;border:1px solid var(--ln);border-radius:4px;width:34px;cursor:pointer}
+.hz-x:hover{border-color:#ff7a5a;color:#ff9a80}
+.hz-joy-empty{border:1px dashed var(--gd);border-radius:6px;padding:18px;margin:10px 0;text-align:center}
+.hz-joy-dev{font-weight:600;color:var(--g)}
+@media (max-width:760px){.hz-joy-axis .top b{min-width:0}.hz-joy-axis .tune{grid-template-columns:auto 1fr}}
 `;
 
   // src/ui/widgets.js
@@ -94855,6 +94933,7 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
       D.quat = Array.isArray(s.quat) ? s.quat : null;
       D.mouseStick = !!(c && c.mouseStick);
       D.mouseLocked = !!(c && c.mouseLocked);
+      D.joy = !!(c && c.joystick);
       D.stickX = clamp5(num(c && c.stickX), -1, 1);
       D.stickY = clamp5(num(c && c.stickY), -1, 1);
       D.cPitch = clamp5(num(c && c.pitch), -1, 1);
@@ -95242,7 +95321,7 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
       });
     };
     const drawStick = (x, y, u) => {
-      if (!D.mouseStick) return;
+      if (!D.mouseStick && !D.joy) return;
       const r = 34 * u;
       ctx.fillStyle = P("rgba(0,10,5,0.35)");
       ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
@@ -95259,8 +95338,8 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         ctx.beginPath();
         ctx.arc(px2, py, 5 * u, 0, Math.PI * 2);
       }, col, 2 * u);
-      text("PALANCA", x, y - r - 6 * u, 10 * u, col, "center");
-      if (!D.mouseLocked) text("CLIC = TOMAR MOUSE \xB7 Q = CENTRAR", x, y + r + 14 * u, 10 * u, AMBER, "center");
+      text(D.joy ? "JOYSTICK" : "PALANCA", x, y - r - 6 * u, 10 * u, col, "center");
+      if (D.mouseStick && !D.joy && !D.mouseLocked) text("CLIC = TOMAR MOUSE \xB7 Q = CENTRAR", x, y + r + 14 * u, 10 * u, AMBER, "center");
     };
     const drawReduced = (u) => {
       const W = S.W, H = S.H, bw = Math.min(W - 24, 880 * u), x0 = (W - bw) / 2, h = 62 * u, y0 = H - h - 12 * u;
@@ -95646,6 +95725,360 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     };
   }
 
+  // src/input/gamepad.js
+  var JOY_STORAGE_KEY = "a10.joystick.v1";
+  var JOY_AXES = [
+    { id: "roll", label: "Alabeo (palanca izq./der.)" },
+    { id: "pitch", label: "Cabeceo (palanca adelante/atr\xE1s)" },
+    { id: "yaw", label: "Pedales / gui\xF1ada (giro de la palanca)" },
+    { id: "throttle", label: "Acelerador (palanca de gases)" }
+  ];
+  var JOY_BUTTONS = [
+    { id: "gun", label: "Ca\xF1\xF3n GAU-8 (gatillo)" },
+    { id: "missile", label: "Disparar Maverick" },
+    { id: "lock", label: "Fijar blanco / ciclar" },
+    { id: "unlock", label: "Soltar blanco" },
+    { id: "speedbrake", label: "Aerofrenos" },
+    { id: "throttleUp", label: "Gases + (mantener)" },
+    { id: "throttleDown", label: "Gases \u2212 (mantener)" },
+    { id: "trimPitchUp", label: "Compensador: proa arriba" },
+    { id: "trimPitchDown", label: "Compensador: proa abajo" },
+    { id: "cameraNext", label: "Cambiar c\xE1mara" },
+    { id: "replay", label: "Repetici\xF3n" },
+    { id: "flaps", label: "Flaps" },
+    { id: "gear", label: "Tren de aterrizaje" },
+    { id: "brake", label: "Frenos de ruedas" },
+    { id: "toggleHud", label: "Mostrar/ocultar HUD" },
+    { id: "pause", label: "Pausa / men\xFA" }
+  ];
+  var clamp6 = (v, a, b) => v < a ? a : v > b ? b : v;
+  var fin3 = (v, d) => Number.isFinite(+v) ? +v : d;
+  var expoCurve = (v, e) => (1 - e) * v + e * v * v * v;
+  function defaultJoyConfig(pad2) {
+    const n = pad2 && pad2.axes ? pad2.axes.length : 4;
+    const std = pad2 && pad2.mapping === "standard";
+    const ax = (axis2, invert = false, dz2 = 0.06, expo2 = 0.25) => ({ axis: axis2, invert, dz: dz2, expo: expo2 });
+    if (std) {
+      return {
+        axes: { roll: ax(0), pitch: ax(1), yaw: ax(2, false, 0.1, 0.2), throttle: ax(-1, false, 0.02, 0) },
+        buttons: { gun: [7], brake: [6], missile: [0], lock: [1], unlock: [2], cameraNext: [3], speedbrake: [4], replay: [5], toggleHud: [8], pause: [9], flaps: [10], gear: [11], throttleUp: [12], throttleDown: [13], trimPitchDown: [14], trimPitchUp: [15] },
+        cal: {}
+      };
+    }
+    const yawAxis = n > 5 ? 5 : n > 3 ? 3 : -1;
+    return {
+      axes: { roll: ax(0, false, 0.04, 0.2), pitch: ax(1, false, 0.04, 0.2), yaw: ax(yawAxis, false, 0.08, 0.2), throttle: ax(n > 2 ? 2 : -1, true, 0.02, 0) },
+      buttons: { gun: [0], missile: [1], lock: [2], unlock: [3], speedbrake: [4], cameraNext: [5], replay: [6], pause: [7], trimPitchUp: [8], trimPitchDown: [9], flaps: [10], gear: [11] },
+      cal: {}
+    };
+  }
+  function normalizeAxis(raw, cal) {
+    const c = cal || {}, mn = fin3(c.min, -1), mx = fin3(c.max, 1), ce = fin3(c.center, 0);
+    if (raw >= ce) return mx - ce > 1e-6 ? clamp6((raw - ce) / (mx - ce), 0, 1) : 0;
+    return ce - mn > 1e-6 ? clamp6((raw - ce) / (ce - mn), -1, 0) : 0;
+  }
+  function processAxis(raw, a, cal) {
+    let v = normalizeAxis(raw, cal);
+    if (a.invert) v = -v;
+    const z = clamp6(fin3(a.dz, 0), 0, 0.5), m = Math.abs(v);
+    if (m <= z) return 0;
+    v = Math.sign(v) * (m - z) / (1 - z);
+    return clamp6(expoCurve(v, clamp6(fin3(a.expo, 0), 0, 0.95)), -1, 1);
+  }
+  function processThrottle(raw, a, cal) {
+    const c = cal || {}, mn = fin3(c.min, -1), mx = fin3(c.max, 1);
+    let t = mx - mn > 1e-6 ? clamp6((raw - mn) / (mx - mn), 0, 1) : 0;
+    if (a.invert) t = 1 - t;
+    const z = clamp6(fin3(a.dz, 0), 0, 0.2);
+    return clamp6((t - z) / (1 - 2 * z), 0, 1);
+  }
+  function createJoystick({ getGamepads = () => [], storage = null, now = () => Date.now() } = {}) {
+    let saved = {};
+    try {
+      const s = storage && storage.getItem(JOY_STORAGE_KEY);
+      if (s) saved = JSON.parse(s) || {};
+    } catch {
+      saved = {};
+    }
+    if (!saved.devices) saved.devices = {};
+    if (saved.enabled === void 0) saved.enabled = true;
+    const persist = () => {
+      try {
+        if (storage) storage.setItem(JOY_STORAGE_KEY, JSON.stringify(saved));
+      } catch {
+      }
+    };
+    let activeIndex = -1, activeId = "", cfg = null, prevButtons = [], detect = null, cal = null, lastSeen = /* @__PURE__ */ new Set();
+    const listeners = {};
+    const emit = (n, ...a) => {
+      for (const f of (listeners[n] || []).slice()) f(...a);
+    };
+    const pads = () => {
+      let l = [];
+      try {
+        l = Array.from(getGamepads() || []);
+      } catch {
+        l = [];
+      }
+      return l.filter((p) => p && p.connected !== false);
+    };
+    const padByIndex = (i) => pads().find((p) => p.index === i) || null;
+    function sanitizeCfg(c, pad2) {
+      const d = defaultJoyConfig(pad2), o = { axes: {}, buttons: {}, cal: {} };
+      for (const { id } of JOY_AXES) {
+        const s = c && c.axes && c.axes[id] || {}, dd = d.axes[id];
+        o.axes[id] = { axis: Number.isInteger(s.axis) ? s.axis : dd.axis, invert: s.invert !== void 0 ? !!s.invert : dd.invert, dz: clamp6(fin3(s.dz, dd.dz), 0, 0.5), expo: clamp6(fin3(s.expo, dd.expo), 0, 0.95) };
+      }
+      const b = c && c.buttons || d.buttons;
+      for (const { id } of JOY_BUTTONS) o.buttons[id] = Array.isArray(b[id]) ? b[id].filter((x) => Number.isInteger(x) && x >= 0).slice(0, 2) : [];
+      const cl = c && c.cal || {};
+      for (const k of Object.keys(cl)) {
+        const v = cl[k];
+        if (v && [v.min, v.max, v.center].every((x) => Number.isFinite(+x))) o.cal[k] = { min: +v.min, max: +v.max, center: +v.center };
+      }
+      return o;
+    }
+    function activate(pad2) {
+      activeIndex = pad2 ? pad2.index : -1;
+      activeId = pad2 ? pad2.id : "";
+      cfg = pad2 ? sanitizeCfg(saved.devices[pad2.id], pad2) : null;
+      prevButtons = pad2 ? pad2.buttons.map((b) => !!(b && (b.pressed || b.value > 0.5))) : [];
+      if (pad2) {
+        saved.lastId = pad2.id;
+        persist();
+      }
+      emit("change");
+    }
+    const save = () => {
+      if (activeId && cfg) {
+        saved.devices[activeId] = cfg;
+        persist();
+      }
+      emit("change");
+    };
+    function refresh() {
+      const list = pads(), ids = new Set(list.map((p) => p.index + "|" + p.id));
+      for (const k of ids) if (!lastSeen.has(k)) {
+        const [i] = k.split("|");
+        emit("connected", padByIndex(+i));
+      }
+      for (const k of lastSeen) if (!ids.has(k)) emit("disconnected", k.split("|").slice(1).join("|"));
+      lastSeen = ids;
+      if (activeIndex >= 0 && !list.some((p) => p.index === activeIndex && p.id === activeId)) activate(null);
+      if (activeIndex < 0 && list.length) activate(list.find((p) => p.id === saved.lastId) || list[0]);
+      return list;
+    }
+    const out = { connected: false, id: "", pitch: 0, roll: 0, yaw: 0, throttle: null, holds: /* @__PURE__ */ new Set(), pressed: [] };
+    const api = {
+      on(n, f) {
+        (listeners[n] = listeners[n] || []).push(f);
+        return () => {
+          listeners[n] = listeners[n].filter((x) => x !== f);
+        };
+      },
+      get enabled() {
+        return saved.enabled;
+      },
+      setEnabled(b) {
+        saved.enabled = !!b;
+        persist();
+        emit("change");
+      },
+      list() {
+        return refresh().map((p) => ({ index: p.index, id: p.id, mapping: p.mapping, axes: p.axes.length, buttons: p.buttons.length }));
+      },
+      get active() {
+        const p = padByIndex(activeIndex);
+        return p ? { index: p.index, id: p.id, mapping: p.mapping, axes: p.axes.length, buttons: p.buttons.length } : null;
+      },
+      select(index) {
+        const p = padByIndex(index);
+        if (p) activate(p);
+      },
+      getConfig() {
+        return cfg ? JSON.parse(JSON.stringify(cfg)) : null;
+      },
+      setAxis(fn, patch) {
+        if (!cfg || !cfg.axes[fn]) return;
+        Object.assign(cfg.axes[fn], patch);
+        cfg = sanitizeCfg(cfg, padByIndex(activeIndex));
+        save();
+      },
+      setButton(action, buttons) {
+        if (!cfg || !(action in cfg.buttons)) return [];
+        const list = (Array.isArray(buttons) ? buttons : [buttons]).filter((x) => Number.isInteger(x) && x >= 0);
+        const displaced = [];
+        for (const k of Object.keys(cfg.buttons)) {
+          if (k === action) continue;
+          const n0 = cfg.buttons[k].length;
+          cfg.buttons[k] = cfg.buttons[k].filter((b) => !list.includes(b));
+          if (cfg.buttons[k].length !== n0) displaced.push(k);
+        }
+        cfg.buttons[action] = list.slice(0, 2);
+        save();
+        return displaced;
+      },
+      resetDevice() {
+        if (!activeId) return;
+        delete saved.devices[activeId];
+        cfg = sanitizeCfg(null, padByIndex(activeIndex));
+        save();
+      },
+      clearCalibration() {
+        if (cfg) {
+          cfg.cal = {};
+          save();
+        }
+      },
+      /** Lectura cruda del mando activo (para la pantalla de diagnóstico). */
+      raw() {
+        const p = padByIndex(activeIndex);
+        return p ? { axes: p.axes.map((v) => fin3(v, 0)), buttons: p.buttons.map((b) => ({ pressed: !!(b && (b.pressed || b.value > 0.5)), value: fin3(b && b.value, 0) })) } : null;
+      },
+      /** Valor procesado de una función de eje (−1..1; acelerador 0..1) o null si no está asignada. */
+      value(fn, rawAxes) {
+        if (!cfg) return null;
+        const a = cfg.axes[fn];
+        if (!a || a.axis < 0) return null;
+        const r = rawAxes || (this.raw() || {}).axes;
+        if (!r || a.axis >= r.length) return null;
+        return fn === "throttle" ? processThrottle(r[a.axis], a, cfg.cal[a.axis]) : processAxis(r[a.axis], a, cfg.cal[a.axis]);
+      },
+      // ---- detección (pantalla de configuración) ----
+      /** Espera a que se mueva un eje (> 0,5 desde el reposo) y lo asigna a fn. cb(axisIndex). */
+      detectAxis(fn, cb) {
+        const r = this.raw();
+        detect = r ? { kind: "axis", fn, base: r.axes.slice(), cb, t0: now() } : null;
+        return () => {
+          detect = null;
+        };
+      },
+      /** Espera a que se pulse un botón y lo asigna a la acción. cb(buttonIndex, displaced). */
+      detectButton(action, cb) {
+        const r = this.raw();
+        detect = r ? { kind: "button", action, base: r.buttons.map((b) => b.pressed), cb, t0: now() } : null;
+        return () => {
+          detect = null;
+        };
+      },
+      get detecting() {
+        return detect ? detect.kind === "axis" ? detect.fn : detect.action : null;
+      },
+      // ---- asistente de calibración ----
+      /** Paso 1: mover todos los ejes a sus topes (se registran mín/máx). Paso 2: soltar al centro (se registra el centro). */
+      calibrationStart() {
+        const r = this.raw();
+        if (!r) return false;
+        cal = { phase: "range", min: r.axes.slice(), max: r.axes.slice(), recent: [] };
+        emit("calibration", cal.phase);
+        return true;
+      },
+      calibrationNext() {
+        if (!cal) return;
+        if (cal.phase === "range") {
+          cal.phase = "center";
+          cal.recent = [];
+          emit("calibration", cal.phase);
+          return;
+        }
+        if (cal.phase === "center" && cfg) {
+          const r = this.raw(), rec = cal.recent.length ? cal.recent : r ? [r.axes.slice()] : [];
+          const center = rec.length ? rec[0].map((_, i) => rec.reduce((a, x) => a + x[i], 0) / rec.length) : [];
+          const o = {};
+          cal.min.forEach((mn, i) => {
+            const mx = cal.max[i];
+            if (mx - mn < 0.2) return;
+            o[i] = { min: mn, max: mx, center: clamp6(center[i], mn, mx) };
+          });
+          cfg.cal = o;
+          cal = null;
+          save();
+          emit("calibration", "done");
+        }
+      },
+      calibrationCancel() {
+        cal = null;
+        emit("calibration", "cancel");
+      },
+      get calibration() {
+        return cal ? { phase: cal.phase, min: cal.min.slice(), max: cal.max.slice() } : null;
+      },
+      /** Lee el mando: ejes procesados, botones mantenidos (holds) y pulsaciones nuevas (pressed). */
+      poll() {
+        refresh();
+        out.pressed = [];
+        out.holds = /* @__PURE__ */ new Set();
+        const p = padByIndex(activeIndex);
+        out.connected = !!p;
+        out.id = p ? p.id : "";
+        out.pitch = out.roll = out.yaw = 0;
+        out.throttle = null;
+        if (!p || !cfg) {
+          prevButtons = [];
+          return out;
+        }
+        const axes = p.axes.map((v) => fin3(v, 0));
+        const btn2 = p.buttons.map((b) => !!(b && (b.pressed || b.value > 0.5)));
+        if (cal) {
+          if (cal.phase === "range") axes.forEach((v, i) => {
+            if (v < cal.min[i]) cal.min[i] = v;
+            if (v > cal.max[i]) cal.max[i] = v;
+          });
+          else {
+            cal.recent.push(axes.slice());
+            if (cal.recent.length > 15) cal.recent.shift();
+          }
+        }
+        if (detect) {
+          if (detect.kind === "axis") {
+            let best = -1, bd = 0.5;
+            axes.forEach((v, i) => {
+              const d = Math.abs(v - (detect.base[i] || 0));
+              if (d > bd) {
+                bd = d;
+                best = i;
+              }
+            });
+            if (best >= 0) {
+              const d = detect;
+              detect = null;
+              this.setAxis(d.fn, { axis: best });
+              d.cb && d.cb(best);
+            }
+          } else {
+            const i = btn2.findIndex((b, k) => b && !detect.base[k]);
+            if (i >= 0) {
+              const d = detect;
+              detect = null;
+              const disp = this.setButton(d.action, [i]);
+              d.cb && d.cb(i, disp);
+              prevButtons = btn2;
+              return out;
+            }
+            btn2.forEach((b, k) => {
+              if (!b) detect.base[k] = false;
+            });
+          }
+        }
+        if (saved.enabled && !detect && !cal) {
+          out.roll = this.value("roll", axes) || 0;
+          out.pitch = this.value("pitch", axes) || 0;
+          out.yaw = this.value("yaw", axes) || 0;
+          out.throttle = this.value("throttle", axes);
+          for (const id of Object.keys(cfg.buttons)) {
+            for (const b of cfg.buttons[id]) {
+              if (btn2[b]) out.holds.add(id);
+              if (btn2[b] && !prevButtons[b]) out.pressed.push(id);
+            }
+          }
+        }
+        prevButtons = btn2;
+        return out;
+      }
+    };
+    return api;
+  }
+
   // src/ui/index.js
   var COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO"];
   var compass = (deg) => COMPASS[Math.round(norm360(deg) / 22.5) % 16];
@@ -95654,7 +96087,7 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     medio: "Equilibrio entre fluidez y detalle (recomendado).",
     alto: "M\xE1ximo detalle: mayor resoluci\xF3n, sombras y alcance de dibujo. Exige una GPU potente."
   };
-  function createUI({ root: root2, engine = null, storage = null, input: input2 = null, document: docOverride = null, setTimeoutFn = null } = {}) {
+  function createUI({ root: root2, engine = null, storage = null, input: input2 = null, joystick: joystick2 = null, document: docOverride = null, setTimeoutFn = null } = {}) {
     if (!root2) throw new Error("createUI: falta root");
     const doc = docOverride || root2.ownerDocument;
     const win = doc.defaultView;
@@ -95762,6 +96195,7 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           btn2("Volar", () => go("fly"), { cls: "primary", sub: `${m.convoySize} veh\xEDculos \xB7 ${MIX_LABEL[m.mix].toLowerCase()} \xB7 ${m.loadout.mavericks} Maverick` }),
           btn2("Ruta del convoy", () => go("route"), { sub: sm2.text }),
           btn2("Controles", () => go("controls"), { sub: "teclas y palanca con mouse" }),
+          btn2("Joystick / mando", () => go("joystick"), { sub: joyStatus() }),
           btn2("Calidad gr\xE1fica", () => go("quality"), { sub: settings.quality }),
           btn2("Hora del d\xEDa y clima", () => go("weather"), { sub: `${settings.timeOfDay} \xB7 viento ${settings.environment.windKt} kt` }),
           btn2("Ayuda", () => go("help"), {})
@@ -96113,6 +96547,7 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         row("Suavizado del alabeo (curva exp.)", slider({ min: 0, max: 0.9, step: 0.05, value: s.expo.roll, fmt: (v) => v === 0 ? "lineal" : Math.round(v * 100) + " %", label: "Suavizado del alabeo", onInput: (v) => set({ expo: { roll: v } }) })),
         row("Velocidad de gases (W/S)", slider({ min: 0.1, max: 2, step: 0.05, value: s.throttleRate, fmt: (v) => comma(1 / v, 1) + " s de 0 a 100 %", label: "Velocidad de gases", onInput: (v) => set({ throttleRate: v }) }))
       );
+      const joyLink = btn2("Joystick / mando \u2192", () => go("joystick"), { cls: "sm", sub: joyStatus() });
       const reset = btn2("Restablecer teclas", () => {
         if (input2) {
           input2.resetBindings();
@@ -96125,11 +96560,256 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         keysBox,
         h("p", { class: "sub", text: "Mouse: mover = cabeceo y alabeo \xB7 bot\xF3n izquierdo = ca\xF1\xF3n \xB7 bot\xF3n central o Q = centrar palanca \xB7 bot\xF3n derecho = mirar \xB7 rueda = distancia / zoom de c\xE1mara." }),
         tuning,
-        h("div", { class: "hz-actions" }, reset, backBtn())
+        h("div", { class: "hz-actions" }, joyLink, reset, backBtn())
       );
       const el = panel("Controles", null, wrap, footer());
       return { el, onLeave: () => {
         if (capturing) capturing.cancel();
+      } };
+    };
+    const shortPad2 = (id) => String(id || "").replace(/\s*\(.*?\)\s*/g, " ").trim().slice(0, 42) || "mando";
+    function joyStatus() {
+      if (!joystick2) return "no disponible";
+      const a = joystick2.active;
+      return a ? shortPad2(a.id) + (joystick2.enabled ? "" : " (desactivado)") : "ninguno conectado";
+    }
+    const joyBar = (uni = false) => {
+      const fill = h("i"), mMin = h("u", { class: "mn" }), mMax = h("u", { class: "mx" }), mCe = h("u", { class: "ce" });
+      const el = h("div", { class: "hz-jbar" + (uni ? " uni" : "") }, fill, mMin, mMax, mCe);
+      const pc = (v) => (Math.max(-1, Math.min(1, v)) * 50 + 50).toFixed(1) + "%";
+      el.set = (v, marks) => {
+        if (v === null || v === void 0 || !Number.isFinite(v)) {
+          fill.style.width = "0";
+        } else if (uni) {
+          fill.style.left = "0";
+          fill.style.width = (Math.max(0, Math.min(1, v)) * 100).toFixed(1) + "%";
+        } else {
+          const a = Math.max(-1, Math.min(1, v));
+          fill.style.left = pc(Math.min(0, a));
+          fill.style.width = (Math.abs(a) * 50).toFixed(1) + "%";
+        }
+        for (const [m, k] of [[mMin, "min"], [mMax, "max"], [mCe, "center"]]) {
+          const x = marks && marks[k];
+          m.style.display = Number.isFinite(x) ? "block" : "none";
+          if (Number.isFinite(x)) m.style.left = pc(x);
+        }
+      };
+      return el;
+    };
+    screens.joystick = () => {
+      const body = h("div", {});
+      const live = [];
+      let raf2 = 0, alive = true, cancelDetect = null, sig = "";
+      const raF = (f) => win && win.requestAnimationFrame ? win.requestAnimationFrame(f) : timeout(f, 33);
+      const caF = (id) => {
+        if (win && win.cancelAnimationFrame) win.cancelAnimationFrame(id);
+      };
+      const stopDetect = () => {
+        if (cancelDetect) {
+          cancelDetect();
+          cancelDetect = null;
+        }
+      };
+      const render = () => {
+        body.textContent = "";
+        live.length = 0;
+        stopDetect();
+        if (!joystick2) {
+          body.append(h("p", { text: "El navegador no expone la Gamepad API." }));
+          return;
+        }
+        const pads = joystick2.list(), act = joystick2.active, cfg = joystick2.getConfig();
+        sig = pads.map((p) => p.index + p.id).join("|") + "#" + (act ? act.index : -1);
+        if (!pads.length || !act || !cfg) {
+          body.append(h(
+            "div",
+            { class: "hz-joy-empty" },
+            h("b", { text: "No se detecta ning\xFAn joystick ni mando." }),
+            h("p", { text: "Conectalo por USB o Bluetooth y apret\xE1 cualquier bot\xF3n o mov\xE9 la palanca: el navegador reci\xE9n lo muestra despu\xE9s de usarlo. Esta pantalla se actualiza sola." })
+          ));
+          return;
+        }
+        body.append(
+          row(
+            "Dispositivo",
+            pads.length > 1 ? segment(pads.map((p) => ({ v: p.index, label: `${p.index + 1}: ${shortPad2(p.id)}` })), act.index, (v) => {
+              joystick2.select(+v);
+              render();
+            }, "Dispositivo") : h("div", { class: "hz-joy-dev", text: shortPad2(act.id) }),
+            `${act.axes} ejes \xB7 ${act.buttons} botones \xB7 ${act.mapping === "standard" ? "mando est\xE1ndar (Xbox / PlayStation)" : "joystick gen\xE9rico / HOTAS"}`
+          ),
+          row(
+            "Usar el joystick",
+            segment([{ v: "on", label: "S\xED" }, { v: "off", label: "No" }], joystick2.enabled ? "on" : "off", (v) => joystick2.setEnabled(v === "on"), "Usar el joystick"),
+            "Los ejes se suman al teclado y al mouse. Si vol\xE1s solo con joystick pod\xE9s apagar el mouse como palanca (tecla M)."
+          )
+        );
+        body.append(h("h3", { text: "Ejes" }));
+        for (const fn of JOY_AXES) {
+          const a = cfg.axes[fn.id], thr = fn.id === "throttle";
+          const sel = h(
+            "select",
+            { class: "hz-in hz-nav", "aria-label": "Eje para " + fn.label },
+            h("option", { value: "-1", text: "Sin asignar" }),
+            Array.from({ length: act.axes }, (_, i) => h("option", { value: String(i), text: "Eje " + i }))
+          );
+          sel.value = String(a.axis);
+          sel.addEventListener("change", () => {
+            joystick2.setAxis(fn.id, { axis: +sel.value });
+            render();
+          });
+          const det = btn2("Detectar", () => {
+            stopDetect();
+            det.firstChild.textContent = "Mov\xE9 " + (thr ? "el acelerador" : "el eje") + "\u2026";
+            det.classList.add("cap");
+            cancelDetect = joystick2.detectAxis(fn.id, (i) => {
+              cancelDetect = null;
+              toast(`${fn.label}: eje ${i}`);
+              render();
+            });
+          }, { cls: "sm" });
+          const inv = segment([{ v: "no", label: "Normal" }, { v: "si", label: "Invertido" }], a.invert ? "si" : "no", (v) => joystick2.setAxis(fn.id, { invert: v === "si" }), "Invertir " + fn.label);
+          const bar = joyBar(thr), val = h("span", { class: "v" }), rawT = h("small", { class: "raw" });
+          const dz2 = slider({ min: 0, max: thr ? 0.15 : 0.3, step: 0.01, value: a.dz, fmt: (v) => Math.round(v * 100) + " %", label: "Zona muerta " + fn.label, onInput: (v) => joystick2.setAxis(fn.id, { dz: v }) });
+          const ex = thr ? null : slider({ min: 0, max: 0.9, step: 0.05, value: a.expo, fmt: (v) => v === 0 ? "lineal" : Math.round(v * 100) + " %", label: "Curva " + fn.label, onInput: (v) => joystick2.setAxis(fn.id, { expo: v }) });
+          body.append(h(
+            "div",
+            { class: "hz-joy-axis" },
+            h("div", { class: "top" }, h("b", { text: fn.label }), bar, val),
+            h("div", { class: "ctl" }, sel, det, inv, rawT),
+            h("div", { class: "tune" }, h("label", { text: thr ? "Zona muerta en los extremos" : "Zona muerta" }), dz2, ...ex ? [h("label", { text: "Curva (m\xE1s fino al centro)" }), ex] : [])
+          ));
+          live.push((r) => {
+            const v = joystick2.value(fn.id, r.axes);
+            const c = joystick2.getConfig(), ax = c ? c.axes[fn.id] : a;
+            bar.set(v);
+            val.textContent = v === null ? "\u2014" : thr ? Math.round(v * 100) + " %" : (v >= 0 ? "+" : "\u2212") + Math.abs(v).toFixed(2);
+            rawT.textContent = ax.axis >= 0 && ax.axis < r.axes.length ? "crudo " + r.axes[ax.axis].toFixed(3) : "";
+          });
+        }
+        const calInfo = h("p", { class: "sub" }), calBtns = h("div", { class: "hz-actions" });
+        const calN = Object.keys(cfg.cal || {}).length;
+        const calIdle = () => {
+          calInfo.textContent = calN ? `Calibrado: ${calN} eje${calN === 1 ? "" : "s"} con m\xEDnimo, centro y m\xE1ximo propios.` : "Sin calibrar: se usa el rango \u22121\u2026+1 que informa el navegador. Calibr\xE1 si la palanca no llega a fondo o no vuelve a cero.";
+          calBtns.textContent = "";
+          calBtns.append(btn2("Calibrar ejes", () => {
+            if (joystick2.calibrationStart()) calStep();
+          }, { cls: "sm primary" }));
+          if (calN) calBtns.append(btn2("Borrar calibraci\xF3n", () => {
+            joystick2.clearCalibration();
+            toast("Calibraci\xF3n borrada");
+            render();
+          }, { cls: "sm warn" }));
+        };
+        const calStep = () => {
+          const c = joystick2.calibration;
+          calBtns.textContent = "";
+          if (!c) {
+            calIdle();
+            return;
+          }
+          if (c.phase === "range") {
+            calInfo.textContent = "Paso 1 de 2 \u2014 Mov\xE9 TODOS los ejes hasta sus topes, varias veces: palanca en c\xEDrculos, pedales o giro a ambos lados y el acelerador de punta a punta. Las marcas de abajo registran el recorrido.";
+            calBtns.append(btn2("Siguiente \u2192", () => {
+              joystick2.calibrationNext();
+              calStep();
+            }, { cls: "sm primary" }), btn2("Cancelar", () => {
+              joystick2.calibrationCancel();
+              calIdle();
+            }, { cls: "sm" }));
+          } else {
+            calInfo.textContent = "Paso 2 de 2 \u2014 Solt\xE1 la palanca y los pedales para que queden en el centro (el acelerador puede quedar donde sea) y apret\xE1 Guardar.";
+            calBtns.append(btn2("Guardar calibraci\xF3n", () => {
+              joystick2.calibrationNext();
+              toast("Calibraci\xF3n guardada");
+              render();
+            }, { cls: "sm primary" }), btn2("Cancelar", () => {
+              joystick2.calibrationCancel();
+              calIdle();
+            }, { cls: "sm" }));
+          }
+        };
+        calIdle();
+        body.append(h("h3", { text: "Calibraci\xF3n" }), calInfo, calBtns);
+        const rawAx = h("div", { class: "hz-joy-raw" }), rawBt = h("div", { class: "hz-joy-btns" });
+        const axBars = Array.from({ length: act.axes }, (_, i) => {
+          const b = joyBar(false), t = h("span", { class: "v" });
+          rawAx.append(h("div", { class: "r" }, h("span", { text: "Eje " + i }), b, t));
+          return { b, t };
+        });
+        const dots = Array.from({ length: act.buttons }, (_, i) => {
+          const d = h("span", { class: "dot", text: String(i) });
+          rawBt.append(d);
+          return d;
+        });
+        body.append(h("h3", { text: "Ejes y botones en bruto" }), rawAx, rawBt);
+        live.push((r) => {
+          const c = joystick2.calibration, sc = (joystick2.getConfig() || {}).cal || {};
+          r.axes.forEach((v, i) => {
+            if (!axBars[i]) return;
+            const m = c ? { min: c.min[i], max: c.max[i] } : sc[i] ? sc[i] : null;
+            axBars[i].b.set(v, m);
+            axBars[i].t.textContent = (v >= 0 ? "+" : "") + v.toFixed(3);
+          });
+          r.buttons.forEach((b, i) => {
+            if (dots[i]) dots[i].classList.toggle("on", b.pressed);
+          });
+          if (c && calBtns.dataset.phase !== c.phase) {
+            calBtns.dataset.phase = c.phase;
+          }
+        });
+        body.append(h("h3", { text: "Botones" }), h("p", { class: "sub", text: "Eleg\xED una acci\xF3n y apret\xE1 el bot\xF3n del joystick (\xD7 la deja sin bot\xF3n). Un bot\xF3n se usa para una sola acci\xF3n." }));
+        const grid = h("div", { class: "hz-keys" });
+        for (const ab of JOY_BUTTONS) {
+          const list = cfg.buttons[ab.id] || [];
+          const chips = h("span", {}, list.length ? list.map((b) => h("span", { class: "hz-kbd", text: "Bot\xF3n " + b })) : h("span", { class: "hz-kbd", text: "\u2014" }));
+          const k = h("button", { type: "button", class: "hz-key hz-nav", "data-joy": ab.id, onClick: () => {
+            stopDetect();
+            k.classList.add("cap");
+            chips.textContent = "Apret\xE1 un bot\xF3n\u2026";
+            cancelDetect = joystick2.detectButton(ab.id, (i, disp) => {
+              cancelDetect = null;
+              if (disp && disp.length) toast(`Bot\xF3n ${i} quitado de: ` + disp.map((d) => (JOY_BUTTONS.find((x) => x.id === d) || {}).label).join(", "));
+              render();
+              const again = body.querySelector(`[data-joy="${ab.id}"]`);
+              if (again) again.focus();
+            });
+          } }, h("span", { text: ab.label }), chips);
+          const clr = h("button", { type: "button", class: "hz-x", "aria-label": "Quitar bot\xF3n de " + ab.label, text: "\xD7", onClick: () => {
+            joystick2.setButton(ab.id, []);
+            render();
+          } });
+          grid.append(h("div", { class: "hz-joy-bt" }, k, clr));
+        }
+        body.append(
+          grid,
+          h("div", { class: "hz-actions" }, btn2("Valores por defecto de este mando", () => {
+            joystick2.resetDevice();
+            toast("Joystick restablecido");
+            render();
+          }, { cls: "sm warn" }))
+        );
+      };
+      const tick = () => {
+        if (!alive) return;
+        if (joystick2) {
+          joystick2.poll();
+          const pads = joystick2.list(), act = joystick2.active;
+          const nsig = pads.map((p) => p.index + p.id).join("|") + "#" + (act ? act.index : -1);
+          if (nsig !== sig) render();
+          const r = joystick2.raw();
+          if (r) for (const f of live) f(r);
+        }
+        raf2 = raF(tick);
+      };
+      render();
+      raf2 = raF(tick);
+      const el = panel("Joystick / mando", "Palanca, pedales, acelerador y botones. Los cambios se guardan solos para cada dispositivo.", body, h("div", { class: "hz-actions" }, backBtn()), footer());
+      return { el, onLeave: () => {
+        alive = false;
+        caF(raf2);
+        stopDetect();
+        if (joystick2 && joystick2.calibration) joystick2.calibrationCancel();
       } };
     };
     screens.quality = () => {
@@ -96250,6 +96930,7 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
             emit("restart");
           }, { sub: "R" }),
           btn2("Controles", () => go("controls")),
+          btn2("Joystick / mando", () => go("joystick")),
           btn2("Calidad gr\xE1fica", () => go("quality")),
           btn2("Ayuda", () => go("help")),
           btn2("Volver al men\xFA principal", () => {
@@ -96358,6 +97039,10 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         }
       },
       hideAll,
+      resume,
+      get currentScreen() {
+        return current ? current.name : null;
+      },
       toast,
       attachInput(i) {
         input2 = i;
@@ -96419,7 +97104,7 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
 
   // src/audio/index.js
   var SOUND_C = 340;
-  var clamp6 = (v, a, b) => v < a ? a : v > b ? b : v;
+  var clamp7 = (v, a, b) => v < a ? a : v > b ? b : v;
   var lerp = (a, b, t) => a + (b - a) * t;
   var sm = (cur, target, dt, tau) => cur + (target - cur) * (1 - Math.exp(-dt / tau));
   function createAudio({ AudioContextClass } = {}) {
@@ -96721,7 +97406,7 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
       g.gain.setTargetAtTime(v * v * 1, ctx.currentTime, 0.05);
     }
     api.setVolume = (v) => {
-      api.volume = clamp6(+v || 0, 0, 1);
+      api.volume = clamp7(+v || 0, 0, 1);
       applyMaster();
     };
     api.setMuted = (m) => {
@@ -96748,10 +97433,10 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     };
     api.update = (state, controls, dt, view2 = {}) => {
       if (!ctx || !running || !state) return;
-      dt = clamp6(dt || 0.016, 1e-3, 0.2);
+      dt = clamp7(dt || 0.016, 1e-3, 0.2);
       const t = ctx.currentTime, e = state.engine || {}, nz = state.nozzles || {}, air = state.air || {}, fl = state.flags || {};
-      const rpm = clamp6((e.rpmPct || 0) / 100, 0, 1.1);
-      const thrustRef = 9e4, thr = clamp6((e.thrustN || 0) / thrustRef, 0, 1.2);
+      const rpm = clamp7((e.rpmPct || 0) / 100, 0, 1.1);
+      const thrustRef = 9e4, thr = clamp7((e.thrustN || 0) / thrustRef, 0, 1.2);
       smooth.rpm = sm(smooth.rpm, rpm, dt, 0.35);
       smooth.thr = sm(smooth.thr, thr, dt, 0.25);
       let dist = 0, dop = 1;
@@ -96760,7 +97445,7 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         const dx = view2.camPos[0] - state.pos[0], dy = view2.camPos[1] - state.pos[1], dz2 = view2.camPos[2] - state.pos[2];
         dist = Math.hypot(dx, dy, dz2) || 1;
         const vr = (state.vel[0] * dx + state.vel[1] * dy + state.vel[2] * dz2) / dist;
-        dop = clamp6(SOUND_C / (SOUND_C - clamp6(vr, -240, 240)), 0.7, 1.6);
+        dop = clamp7(SOUND_C / (SOUND_C - clamp7(vr, -240, 240)), 0.7, 1.6);
       }
       smooth.dop = sm(smooth.dop, dop, dt, 0.12);
       smooth.dist = sm(smooth.dist, dist, dt, 0.2);
@@ -96771,7 +97456,7 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         cabinHz = 2600;
       } else if (mode === "world") {
         bus = 1 / (1 + smooth.dist / 120);
-        cabinHz = clamp6(16e3 / (1 + smooth.dist / 500), 1200, 16e3);
+        cabinHz = clamp7(16e3 / (1 + smooth.dist / 500), 1200, 16e3);
       }
       N.bus.gain.setTargetAtTime(bus, t, 0.08);
       N.cabin.frequency.setTargetAtTime(cabinHz, t, 0.1);
@@ -96791,19 +97476,19 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
       N.whine.frequency.setTargetAtTime(whHz, t, 0.08);
       N.whine2.frequency.setTargetAtTime(whHz * 1.51, t, 0.08);
       N.whineG.gain.setTargetAtTime((smooth.rpm > 0.05 ? 0.05 + smooth.rpm * 0.09 : 0) * (mode === "pilot" ? 0.45 : 1), t, 0.1);
-      const noz = clamp6((nz.angleDeg || 0) / 90, 0, 1.1), agl = air.altAglM ?? 100;
-      const ground = clamp6(1 - agl / 60, 0, 1) * (fl.inGroundEffect ? 1.25 : 1);
+      const noz = clamp7((nz.angleDeg || 0) / 90, 0, 1.1), agl = air.altAglM ?? 100;
+      const ground = clamp7(1 - agl / 60, 0, 1) * (fl.inGroundEffect ? 1.25 : 1);
       const downTarget = smooth.thr * noz * (0.35 + 0.65 * ground);
       smooth.down = sm(smooth.down, downTarget, dt, 0.3);
       N.downG.gain.setTargetAtTime(smooth.down * 0.9, t, 0.05);
       N.downLP.frequency.setTargetAtTime(160 + smooth.down * 260, t, 0.1);
-      const ias = air.iasKt || 0, wind = clamp6(ias / 400, 0, 1.3);
+      const ias = air.iasKt || 0, wind = clamp7(ias / 400, 0, 1.3);
       smooth.wind = sm(smooth.wind, wind * wind, dt, 0.4);
       N.windG.gain.setTargetAtTime(smooth.wind * 0.6 * (mode === "pilot" ? 0.7 : 1), t, 0.1);
       N.windBP.frequency.setTargetAtTime(350 + wind * 1800, t, 0.1);
       const units = state.gear && state.gear.units ? state.gear.units : [];
       const gs = air.gs || 0, onG = !!(fl.onGround || fl.weightOnWheels);
-      const roll = onG ? clamp6(gs / 80, 0, 1) : 0;
+      const roll = onG ? clamp7(gs / 80, 0, 1) : 0;
       smooth.roll = sm(smooth.roll, roll, dt, 0.15);
       N.rollG.gain.setTargetAtTime(smooth.roll * 0.6, t, 0.05);
       N.rollLP.frequency.setTargetAtTime((240 + smooth.roll * 500) * d, t, 0.1);
@@ -96818,7 +97503,7 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         const was = prev.contacts[u.id];
         prev.contacts[u.id] = !!u.contact;
         if (u.contact && was === false) {
-          const sink = clamp6(Math.abs(vyPrev), 0, 6), big = 0.25 + sink / 6 * 0.75;
+          const sink = clamp7(Math.abs(vyPrev), 0, 6), big = 0.25 + sink / 6 * 0.75;
           burst({ dur: 0.18 + 0.25 * big, f: 180 + 200 * big, gain: 0.55 * big, tone: 70 + 20 * big });
           burst({ dur: 0.08, f: 2500, q: 0.8, gain: 0.12 * big, type: "bandpass" });
         }
@@ -96838,7 +97523,7 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         f += Math.abs(r[k].forceN || 0);
         n++;
       }
-      const rcs = clamp6(f / 1500, 0, 1.2);
+      const rcs = clamp7(f / 1500, 0, 1.2);
       smooth.rcs = sm(smooth.rcs, rcs, dt, rcs > smooth.rcs ? 0.03 : 0.12);
       N.rcsG.gain.setTargetAtTime(smooth.rcs * 0.55 * (smooth.rpm > 0.05 ? 1 : 0), t, 0.02);
       if (fl.crashed && !prev.crashed) {
@@ -97199,7 +97884,15 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   var root = document.getElementById("ui");
   var view = document.getElementById("view");
   var input = createInput({ target: view, storage: localStorage });
-  var ui = createUI({ root, engine: { MapView: E2.MapView, SyntheticSource: E2.SyntheticSource, TileSource: E2.TileSource }, storage: localStorage, input });
+  var joystick = createJoystick({ getGamepads: () => navigator.getGamepads ? navigator.getGamepads() : [], storage: localStorage });
+  var ui = createUI({ root, engine: { MapView: E2.MapView, SyntheticSource: E2.SyntheticSource, TileSource: E2.TileSource }, storage: localStorage, input, joystick });
+  var shortPad = (id) => String(id || "mando").replace(/\s*\(.*?\)\s*/g, " ").trim().slice(0, 48) || "mando";
+  joystick.on("connected", (p) => ui.toast(`Joystick conectado: ${shortPad(p && p.id)} \u2014 configuralo en Joystick / mando`, 3500));
+  joystick.on("disconnected", (id) => ui.toast(`Joystick desconectado: ${shortPad(id)}`, 2500));
+  if (typeof window !== "undefined") {
+    window.addEventListener("gamepadconnected", () => joystick.list());
+    window.addEventListener("gamepaddisconnected", () => joystick.list());
+  }
   var audio = createAudio();
   var game = null;
   var raf = 0;
@@ -97669,8 +98362,14 @@ float rvn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     let dt = Math.min(0.1, Math.max(0, (now - g.last) / 1e3));
     g.last = now;
     g.lastDt = dt;
+    const joy = ui.isOpen && ui.currentScreen === "joystick" ? null : joystick.poll();
+    if (joy && (g.replay || g.paused)) {
+      if (g.replay && (joy.pressed.includes("pause") || joy.pressed.includes("replay"))) endReplay(g);
+      else if (g.paused && joy.pressed.includes("pause") && ui.currentScreen === "pause") ui.resume();
+    }
     if (g.replay) replayStep(g, dt);
     else if (!g.paused) {
+      input.applyJoystick(joy);
       input.update(dt);
       const c = input.getControls(controlsObj);
       if (g.vr.presenting && g.vr.gun) c.triggerGun = true;

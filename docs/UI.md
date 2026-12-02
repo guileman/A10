@@ -213,3 +213,23 @@ Sin `extra` no se dibuja nada de armas (ni panel de munición, ni pipper, ni rec
 - **Sonido**: se escucha desde la cámara de suelo, con el retardo distancia/c del «BRRRT», los impactos y las explosiones. Se ven las trazadoras y los impactos antes de oír el cañón.
 - Al entrar y al salir se limpian las partículas. Los vehículos destruidos vuelven a estar enteros mientras la repetición transcurre antes de su derribo, y al salir se restaura el estado real.
 - En VR no está disponible: la cámara forzada marea.
+
+## 13. Joystick / mando (`src/input/gamepad.js` + pantalla `joystick`)
+- **Lectura**: Gamepad API (`navigator.getGamepads`). El navegador muestra el mando recién después de apretar un botón o mover un eje. Al conectarse aparece un aviso. Se usa el último dispositivo elegido si está conectado; si no, el primero. También funciona en VR con un HOTAS conectado a la PC (Rift S).
+- **Ejes**: alabeo, cabeceo, pedales (guiñada) y acelerador. Cada uno tiene eje asignado (o «Sin asignar»), botón **Detectar** (asigna el eje que se mueva más de 0,5), invertir, zona muerta reescalada y curva expo.
+  - El procesado es: calibración (mín/centro/máx → −1/0/+1, asimétrica) → invertir → zona muerta → curva.
+  - Los ejes se **suman** al teclado, al mouse y a los mandos de VR.
+  - El acelerador es **absoluto** (0..1, con zona muerta en los extremos). Solo manda cuando la palanca se mueve (>0,4 %), así W/S siguen sirviendo.
+- **Calibración** (asistente de 2 pasos):
+  1. Mover todos los ejes a sus topes; se registran mín y máx, marcados en ámbar en «Ejes en bruto».
+  2. Soltar la palanca al centro y Guardar; el centro es el promedio de las últimas ~15 lecturas.
+  - Los ejes que no se movieron (recorrido < 0,2) no se calibran. «Borrar calibración» vuelve al rango −1…+1.
+- **Botones**: cada acción del teclado asignable (cañón, Maverick, fijar/soltar blanco, aerofrenos, gases ±, compensador, cámara, repetición, flaps, tren, frenos, HUD, pausa). Se asignan apretando el botón; × deja la acción sin botón; un botón se usa para una sola acción.
+  - Las acciones de mantener (cañón, gases, compensador, frenos) siguen al botón; las de pulsar se disparan al apretarlo.
+  - En pausa, el botón de pausa reanuda. En la repetición, pausa o repetición vuelven al vuelo.
+- **Por defecto**:
+  - Joystick genérico/HOTAS: eje 0 alabeo, 1 cabeceo, 2 gases (invertido), 5 o 3 pedales (giro); botón 0 cañón, 1 Maverick, 2 fijar, 3 soltar, 4 aerofrenos, 5 cámara, 6 repetición, 7 pausa, 8/9 compensador.
+  - Mando estándar (Xbox/PS): stick izq. = palanca, stick der. X = pedales; RT cañón, LT frenos, A Maverick, B fijar, X soltar, Y cámara, LB aerofrenos, RB repetición, cruceta ↑↓ gases y ←→ compensador, Start pausa.
+- **Persistencia**: `localStorage['a10.joystick.v1']`, una configuración por `id` de dispositivo.
+- **HUD**: con joystick el cuadro del indicador se titula **JOYSTICK** y muestra la posición combinada de la palanca.
+- **Pruebas**: `tests/input/gamepad.test.mjs` (procesado, calibración, detección, persistencia, integración con la entrada) y la pantalla en `tests/ui/ui.test.mjs`, con mandos simulados. Verificado en Chrome con un HOTAS simulado: barras en vivo, asistente de calibración (centro 0,03 tras soltar la palanca) y vuelo (alabeo, gases y gatillo).

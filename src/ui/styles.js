@@ -66,4 +66,31 @@ export const CSS = `
 .hz table{border-collapse:collapse;width:100%;font-size:13px}.hz td,.hz th{padding:4px 8px;border-bottom:1px solid var(--ln);text-align:left}
 .hz th{color:var(--a);font-weight:600;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
 .hz svg.rwy{width:100%;height:auto;display:block;background:#0b120e;border:1px solid var(--ln);border-radius:4px}
+
+.hz-jbar{position:relative;height:12px;background:#0b120e;border:1px solid var(--ln);border-radius:3px;overflow:hidden;min-width:120px;flex:1}
+.hz-jbar::after{content:'';position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--ln)}
+.hz-jbar.uni::after{display:none}
+.hz-jbar i{position:absolute;top:0;bottom:0;background:var(--g);opacity:.85}
+.hz-jbar u{position:absolute;top:-1px;bottom:-1px;width:2px;margin-left:-1px;display:none}
+.hz-jbar u.mn,.hz-jbar u.mx{background:#ffb347}.hz-jbar u.ce{background:#fff}
+.hz-joy-axis{border:1px solid var(--ln);border-radius:5px;padding:10px 12px;margin:8px 0;background:rgba(10,18,14,.6)}
+.hz-joy-axis .top{display:flex;align-items:center;gap:12px}
+.hz-joy-axis .top b{min-width:250px;font-weight:600}
+.hz-joy-axis .top .v{min-width:58px;text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--g)}
+.hz-joy-axis .ctl{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}
+.hz-joy-axis .ctl select{width:auto;min-width:130px}
+.hz-joy-axis .ctl .hz-btn{padding:6px 12px}
+.hz-joy-axis .ctl .raw{opacity:.7;font-family:ui-monospace,Menlo,Consolas,monospace}
+.hz-joy-axis .tune{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:6px 12px;align-items:center;margin-top:8px;font-size:13px;opacity:.95}
+.hz-joy-raw .r{display:grid;grid-template-columns:60px 1fr 70px;gap:10px;align-items:center;margin:4px 0;font-size:13px}
+.hz-joy-raw .v{font-family:ui-monospace,Menlo,Consolas,monospace;text-align:right}
+.hz-joy-btns{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.hz-joy-btns .dot{min-width:28px;height:28px;border-radius:14px;border:1px solid var(--ln);display:inline-flex;align-items:center;justify-content:center;font-size:12px;background:#0b120e}
+.hz-joy-btns .dot.on{background:var(--g);color:#06120b;font-weight:700}
+.hz-joy-bt{display:flex;gap:6px;align-items:stretch}.hz-joy-bt .hz-key{flex:1}
+.hz-x{font:inherit;color:var(--tx);background:#16211b;border:1px solid var(--ln);border-radius:4px;width:34px;cursor:pointer}
+.hz-x:hover{border-color:#ff7a5a;color:#ff9a80}
+.hz-joy-empty{border:1px dashed var(--gd);border-radius:6px;padding:18px;margin:10px 0;text-align:center}
+.hz-joy-dev{font-weight:600;color:var(--g)}
+@media (max-width:760px){.hz-joy-axis .top b{min-width:0}.hz-joy-axis .tune{grid-template-columns:auto 1fr}}
 `;

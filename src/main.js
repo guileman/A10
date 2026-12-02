@@ -13,6 +13,7 @@ import { createCameraRig } from './camera/index.js';
 import { createUI } from './ui/index.js';
 import { createAudio } from './audio/index.js';
 import { createVR } from './xr/vr.js';
+import { createJoystick } from './input/gamepad.js';
 import MENU_BG from '../assets/brand/menu-bg.jpg';
 
 // Portada (A-10 sobre el desierto) como fondo de los menús y de la pantalla de carga; la pausa sigue mostrando el vuelo.
@@ -36,7 +37,16 @@ import MENU_BG from '../assets/brand/menu-bg.jpg';
 const E = window.RallyEngine;
 const root = document.getElementById('ui'), view = document.getElementById('view');
 const input = createInput({ target: view, storage: localStorage });
-const ui = createUI({ root, engine: { MapView: E.MapView, SyntheticSource: E.SyntheticSource, TileSource: E.TileSource }, storage: localStorage, input });
+// Joystick / mando (Gamepad API). También funciona en VR con un HOTAS conectado a la PC (Rift S).
+const joystick = createJoystick({ getGamepads: () => (navigator.getGamepads ? navigator.getGamepads() : []), storage: localStorage });
+const ui = createUI({ root, engine: { MapView: E.MapView, SyntheticSource: E.SyntheticSource, TileSource: E.TileSource }, storage: localStorage, input, joystick });
+const shortPad = (id) => String(id || 'mando').replace(/\s*\(.*?\)\s*/g, ' ').trim().slice(0, 48) || 'mando';
+joystick.on('connected', (p) => ui.toast(`Joystick conectado: ${shortPad(p && p.id)} — configuralo en Joystick / mando`, 3500));
+joystick.on('disconnected', (id) => ui.toast(`Joystick desconectado: ${shortPad(id)}`, 2500));
+if (typeof window !== 'undefined') {
+  window.addEventListener('gamepadconnected', () => joystick.list());
+  window.addEventListener('gamepaddisconnected', () => joystick.list());
+}
 
 const audio = createAudio();
 let game = null, raf = 0, genAbort = null;
@@ -354,8 +364,15 @@ function replayStep(g, dt) {
 function loop(now) {
   if (!game) return;
   const g = game; let dt = Math.min(0.1, Math.max(0, (now - g.last) / 1000)); g.last = now; g.lastDt = dt;
+  // joystick: en vuelo se aplica a la entrada; en pausa o repetición solo se miran sus botones de pausa/repetición
+  const joy = ui.isOpen && ui.currentScreen === 'joystick' ? null : joystick.poll();
+  if (joy && (g.replay || g.paused)) {
+    if (g.replay && (joy.pressed.includes('pause') || joy.pressed.includes('replay'))) endReplay(g);
+    else if (g.paused && joy.pressed.includes('pause') && ui.currentScreen === 'pause') ui.resume();
+  }
   if (g.replay) replayStep(g, dt);
   else if (!g.paused) {
+    input.applyJoystick(joy);
     input.update(dt);
     const c = input.getControls(controlsObj);
     if (g.vr.presenting && g.vr.gun) c.triggerGun = true;

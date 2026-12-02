@@ -9,6 +9,8 @@ Simulador del A-10C sobre mapa real (satélite + relieve + OSM). Empieza en vuel
 Mouse (por defecto): adelante/atrás = cabeceo, izq./der. = alabeo; la palanca queda donde la dejás (indicador «PALANCA» en el HUD); Q o botón central = centrar; primer clic = tomar el mouse, luego botón izq. = cañón; M activa/desactiva.
 
 Armas: Espacio = cañón · L = bloquear · Enter = Maverick · U = desbloquear · K = aerofreno · C = cámara · P/Esc = pausa.
+Joystick / mando (menú **Joystick / mando**): HOTAS, joystick con pedales o mando de Xbox/PlayStation por la Gamepad API. Ejes de alabeo, cabeceo, pedales y acelerador con detección automática, invertir, zona muerta y curva; asistente de calibración (topes y centro); botones asignables a cañón, Maverick, bloqueo, aerofrenos, compensador, cámara, repetición, pausa, etc. Se guarda por dispositivo. Por defecto: joystick genérico → gatillo = cañón, eje 2 = gases; mando estándar → RT = cañón, A = Maverick, B = bloquear.
+
 Repetición: tras un derribo, un impacto de Maverick o una ráfaga con impactos aparece «X = VER REPETICIÓN»; X muestra los últimos segundos desde una cámara fija en el suelo junto al blanco (con el sonido llegando con su retardo). X o Esc vuelven al vuelo.
 
 VR: gatillo derecho = cañón · A = misil · B = bloquear.

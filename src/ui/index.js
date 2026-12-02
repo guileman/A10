@@ -9,6 +9,7 @@ import {
 } from './geo.js';
 import { loadSettings, saveSettings, buildConfig, sanitize, LIMITS } from './settings.js';
 import { ACTIONS, codeLabel } from '../input/index.js';
+import { JOY_AXES, JOY_BUTTONS } from '../input/gamepad.js';
 
 export { createHud } from './hud.js';
 export * from './geo.js';
@@ -22,7 +23,7 @@ const QUALITY_INFO = {
   alto: 'Máximo detalle: mayor resolución, sombras y alcance de dibujo. Exige una GPU potente.',
 };
 
-export function createUI({ root, engine = null, storage = null, input = null, document: docOverride = null, setTimeoutFn = null } = {}) {
+export function createUI({ root, engine = null, storage = null, input = null, joystick = null, document: docOverride = null, setTimeoutFn = null } = {}) {
   if (!root) throw new Error('createUI: falta root');
   const doc = docOverride || root.ownerDocument;
   const win = doc.defaultView;
@@ -111,6 +112,7 @@ export function createUI({ root, engine = null, storage = null, input = null, do
         btn('Volar', () => go('fly'), { cls: 'primary', sub: `${m.convoySize} vehículos · ${MIX_LABEL[m.mix].toLowerCase()} · ${m.loadout.mavericks} Maverick` }),
         btn('Ruta del convoy', () => go('route'), { sub: sm.text }),
         btn('Controles', () => go('controls'), { sub: 'teclas y palanca con mouse' }),
+        btn('Joystick / mando', () => go('joystick'), { sub: joyStatus() }),
         btn('Calidad gráfica', () => go('quality'), { sub: settings.quality }),
         btn('Hora del día y clima', () => go('weather'), { sub: `${settings.timeOfDay} · viento ${settings.environment.windKt} kt` }),
         btn('Ayuda', () => go('help'), {}),
@@ -320,12 +322,173 @@ export function createUI({ root, engine = null, storage = null, input = null, do
       row('Suavizado del cabeceo (curva exp.)', slider({ min: 0, max: 0.9, step: 0.05, value: s.expo.pitch, fmt: (v) => (v === 0 ? 'lineal' : Math.round(v * 100) + ' %'), label: 'Suavizado del cabeceo', onInput: (v) => set({ expo: { pitch: v } }) }), 'Reduce la sensibilidad cerca del centro; a fondo sigue siendo 100 %.'),
       row('Suavizado del alabeo (curva exp.)', slider({ min: 0, max: 0.9, step: 0.05, value: s.expo.roll, fmt: (v) => (v === 0 ? 'lineal' : Math.round(v * 100) + ' %'), label: 'Suavizado del alabeo', onInput: (v) => set({ expo: { roll: v } }) })),
       row('Velocidad de gases (W/S)', slider({ min: 0.1, max: 2, step: 0.05, value: s.throttleRate, fmt: (v) => comma(1 / v, 1) + ' s de 0 a 100 %', label: 'Velocidad de gases', onInput: (v) => set({ throttleRate: v }) })));
+    const joyLink = btn('Joystick / mando →', () => go('joystick'), { cls: 'sm', sub: joyStatus() });
     const reset = btn('Restablecer teclas', () => { if (input) { input.resetBindings(); renderKeys(); toast('Teclas restablecidas'); } }, { cls: 'sm warn' });
     wrap.append(hintEl, keysBox,
       h('p', { class: 'sub', text: 'Mouse: mover = cabeceo y alabeo · botón izquierdo = cañón · botón central o Q = centrar palanca · botón derecho = mirar · rueda = distancia / zoom de cámara.' }), tuning,
-      h('div', { class: 'hz-actions' }, reset, backBtn()));
+      h('div', { class: 'hz-actions' }, joyLink, reset, backBtn()));
     const el = panel('Controles', null, wrap, footer());
     return { el, onLeave: () => { if (capturing) capturing.cancel(); } };
+  };
+
+
+  // ============ Joystick / mando: ejes, calibración y botones ============
+  const shortPad = (id) => String(id || '').replace(/\s*\(.*?\)\s*/g, ' ').trim().slice(0, 42) || 'mando';
+  function joyStatus() {
+    if (!joystick) return 'no disponible';
+    const a = joystick.active;
+    return a ? shortPad(a.id) + (joystick.enabled ? '' : ' (desactivado)') : 'ninguno conectado';
+  }
+  /** Barra de valor: bipolar (−1..1, centro al medio) o unipolar (0..1). Marcas opcionales de mín/máx/centro. */
+  const joyBar = (uni = false) => {
+    const fill = h('i'), mMin = h('u', { class: 'mn' }), mMax = h('u', { class: 'mx' }), mCe = h('u', { class: 'ce' });
+    const el = h('div', { class: 'hz-jbar' + (uni ? ' uni' : '') }, fill, mMin, mMax, mCe);
+    const pc = (v) => (Math.max(-1, Math.min(1, v)) * 50 + 50).toFixed(1) + '%';
+    el.set = (v, marks) => {
+      if (v === null || v === undefined || !Number.isFinite(v)) { fill.style.width = '0'; }
+      else if (uni) { fill.style.left = '0'; fill.style.width = (Math.max(0, Math.min(1, v)) * 100).toFixed(1) + '%'; }
+      else { const a = Math.max(-1, Math.min(1, v)); fill.style.left = pc(Math.min(0, a)); fill.style.width = (Math.abs(a) * 50).toFixed(1) + '%'; }
+      for (const [m, k] of [[mMin, 'min'], [mMax, 'max'], [mCe, 'center']]) {
+        const x = marks && marks[k]; m.style.display = Number.isFinite(x) ? 'block' : 'none'; if (Number.isFinite(x)) m.style.left = pc(x);
+      }
+    };
+    return el;
+  };
+
+  screens.joystick = () => {
+    const body = h('div', {});
+    const live = [];
+    let raf = 0, alive = true, cancelDetect = null, sig = '';
+    const raF = (f) => (win && win.requestAnimationFrame ? win.requestAnimationFrame(f) : timeout(f, 33));
+    const caF = (id) => { if (win && win.cancelAnimationFrame) win.cancelAnimationFrame(id); };
+    const stopDetect = () => { if (cancelDetect) { cancelDetect(); cancelDetect = null; } };
+
+    const render = () => {
+      body.textContent = ''; live.length = 0; stopDetect();
+      if (!joystick) { body.append(h('p', { text: 'El navegador no expone la Gamepad API.' })); return; }
+      const pads = joystick.list(), act = joystick.active, cfg = joystick.getConfig();
+      sig = pads.map((p) => p.index + p.id).join('|') + '#' + (act ? act.index : -1);
+      if (!pads.length || !act || !cfg) {
+        body.append(h('div', { class: 'hz-joy-empty' },
+          h('b', { text: 'No se detecta ningún joystick ni mando.' }),
+          h('p', { text: 'Conectalo por USB o Bluetooth y apretá cualquier botón o mové la palanca: el navegador recién lo muestra después de usarlo. Esta pantalla se actualiza sola.' })));
+        return;
+      }
+      // dispositivo
+      body.append(
+        row('Dispositivo', pads.length > 1
+          ? segment(pads.map((p) => ({ v: p.index, label: `${p.index + 1}: ${shortPad(p.id)}` })), act.index, (v) => { joystick.select(+v); render(); }, 'Dispositivo')
+          : h('div', { class: 'hz-joy-dev', text: shortPad(act.id) }),
+        `${act.axes} ejes · ${act.buttons} botones · ${act.mapping === 'standard' ? 'mando estándar (Xbox / PlayStation)' : 'joystick genérico / HOTAS'}`),
+        row('Usar el joystick', segment([{ v: 'on', label: 'Sí' }, { v: 'off', label: 'No' }], joystick.enabled ? 'on' : 'off', (v) => joystick.setEnabled(v === 'on'), 'Usar el joystick'),
+          'Los ejes se suman al teclado y al mouse. Si volás solo con joystick podés apagar el mouse como palanca (tecla M).'));
+
+      // ejes
+      body.append(h('h3', { text: 'Ejes' }));
+      for (const fn of JOY_AXES) {
+        const a = cfg.axes[fn.id], thr = fn.id === 'throttle';
+        const sel = h('select', { class: 'hz-in hz-nav', 'aria-label': 'Eje para ' + fn.label },
+          h('option', { value: '-1', text: 'Sin asignar' }),
+          Array.from({ length: act.axes }, (_, i) => h('option', { value: String(i), text: 'Eje ' + i })));
+        sel.value = String(a.axis);
+        sel.addEventListener('change', () => { joystick.setAxis(fn.id, { axis: +sel.value }); render(); });
+        const det = btn('Detectar', () => {
+          stopDetect(); det.firstChild.textContent = 'Mové ' + (thr ? 'el acelerador' : 'el eje') + '…'; det.classList.add('cap');
+          cancelDetect = joystick.detectAxis(fn.id, (i) => { cancelDetect = null; toast(`${fn.label}: eje ${i}`); render(); });
+        }, { cls: 'sm' });
+        const inv = segment([{ v: 'no', label: 'Normal' }, { v: 'si', label: 'Invertido' }], a.invert ? 'si' : 'no', (v) => joystick.setAxis(fn.id, { invert: v === 'si' }), 'Invertir ' + fn.label);
+        const bar = joyBar(thr), val = h('span', { class: 'v' }), rawT = h('small', { class: 'raw' });
+        const dz = slider({ min: 0, max: thr ? 0.15 : 0.3, step: 0.01, value: a.dz, fmt: (v) => Math.round(v * 100) + ' %', label: 'Zona muerta ' + fn.label, onInput: (v) => joystick.setAxis(fn.id, { dz: v }) });
+        const ex = thr ? null : slider({ min: 0, max: 0.9, step: 0.05, value: a.expo, fmt: (v) => (v === 0 ? 'lineal' : Math.round(v * 100) + ' %'), label: 'Curva ' + fn.label, onInput: (v) => joystick.setAxis(fn.id, { expo: v }) });
+        body.append(h('div', { class: 'hz-joy-axis' },
+          h('div', { class: 'top' }, h('b', { text: fn.label }), bar, val),
+          h('div', { class: 'ctl' }, sel, det, inv, rawT),
+          h('div', { class: 'tune' }, h('label', { text: thr ? 'Zona muerta en los extremos' : 'Zona muerta' }), dz, ...(ex ? [h('label', { text: 'Curva (más fino al centro)' }), ex] : []))));
+        live.push((r) => {
+          const v = joystick.value(fn.id, r.axes);
+          const c = joystick.getConfig(), ax = c ? c.axes[fn.id] : a;
+          bar.set(v);
+          val.textContent = v === null ? '—' : thr ? Math.round(v * 100) + ' %' : (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2);
+          rawT.textContent = ax.axis >= 0 && ax.axis < r.axes.length ? 'crudo ' + r.axes[ax.axis].toFixed(3) : '';
+        });
+      }
+
+      // calibración
+      const calInfo = h('p', { class: 'sub' }), calBtns = h('div', { class: 'hz-actions' });
+      const calN = Object.keys(cfg.cal || {}).length;
+      const calIdle = () => {
+        calInfo.textContent = calN ? `Calibrado: ${calN} eje${calN === 1 ? '' : 's'} con mínimo, centro y máximo propios.` : 'Sin calibrar: se usa el rango −1…+1 que informa el navegador. Calibrá si la palanca no llega a fondo o no vuelve a cero.';
+        calBtns.textContent = '';
+        calBtns.append(btn('Calibrar ejes', () => { if (joystick.calibrationStart()) calStep(); }, { cls: 'sm primary' }));
+        if (calN) calBtns.append(btn('Borrar calibración', () => { joystick.clearCalibration(); toast('Calibración borrada'); render(); }, { cls: 'sm warn' }));
+      };
+      const calStep = () => {
+        const c = joystick.calibration; calBtns.textContent = '';
+        if (!c) { calIdle(); return; }
+        if (c.phase === 'range') {
+          calInfo.textContent = 'Paso 1 de 2 — Mové TODOS los ejes hasta sus topes, varias veces: palanca en círculos, pedales o giro a ambos lados y el acelerador de punta a punta. Las marcas de abajo registran el recorrido.';
+          calBtns.append(btn('Siguiente →', () => { joystick.calibrationNext(); calStep(); }, { cls: 'sm primary' }), btn('Cancelar', () => { joystick.calibrationCancel(); calIdle(); }, { cls: 'sm' }));
+        } else {
+          calInfo.textContent = 'Paso 2 de 2 — Soltá la palanca y los pedales para que queden en el centro (el acelerador puede quedar donde sea) y apretá Guardar.';
+          calBtns.append(btn('Guardar calibración', () => { joystick.calibrationNext(); toast('Calibración guardada'); render(); }, { cls: 'sm primary' }), btn('Cancelar', () => { joystick.calibrationCancel(); calIdle(); }, { cls: 'sm' }));
+        }
+      };
+      calIdle();
+      body.append(h('h3', { text: 'Calibración' }), calInfo, calBtns);
+
+      // diagnóstico en bruto
+      const rawAx = h('div', { class: 'hz-joy-raw' }), rawBt = h('div', { class: 'hz-joy-btns' });
+      const axBars = Array.from({ length: act.axes }, (_, i) => { const b = joyBar(false), t = h('span', { class: 'v' }); rawAx.append(h('div', { class: 'r' }, h('span', { text: 'Eje ' + i }), b, t)); return { b, t }; });
+      const dots = Array.from({ length: act.buttons }, (_, i) => { const d = h('span', { class: 'dot', text: String(i) }); rawBt.append(d); return d; });
+      body.append(h('h3', { text: 'Ejes y botones en bruto' }), rawAx, rawBt);
+      live.push((r) => {
+        const c = joystick.calibration, sc = (joystick.getConfig() || {}).cal || {};
+        r.axes.forEach((v, i) => {
+          if (!axBars[i]) return;
+          const m = c ? { min: c.min[i], max: c.max[i] } : sc[i] ? sc[i] : null;
+          axBars[i].b.set(v, m); axBars[i].t.textContent = (v >= 0 ? '+' : '') + v.toFixed(3);
+        });
+        r.buttons.forEach((b, i) => { if (dots[i]) dots[i].classList.toggle('on', b.pressed); });
+        if (c && calBtns.dataset.phase !== c.phase) { calBtns.dataset.phase = c.phase; }
+      });
+
+      // botones
+      body.append(h('h3', { text: 'Botones' }), h('p', { class: 'sub', text: 'Elegí una acción y apretá el botón del joystick (× la deja sin botón). Un botón se usa para una sola acción.' }));
+      const grid = h('div', { class: 'hz-keys' });
+      for (const ab of JOY_BUTTONS) {
+        const list = cfg.buttons[ab.id] || [];
+        const chips = h('span', {}, list.length ? list.map((b) => h('span', { class: 'hz-kbd', text: 'Botón ' + b })) : h('span', { class: 'hz-kbd', text: '—' }));
+        const k = h('button', { type: 'button', class: 'hz-key hz-nav', 'data-joy': ab.id, onClick: () => {
+          stopDetect(); k.classList.add('cap'); chips.textContent = 'Apretá un botón…';
+          cancelDetect = joystick.detectButton(ab.id, (i, disp) => {
+            cancelDetect = null;
+            if (disp && disp.length) toast(`Botón ${i} quitado de: ` + disp.map((d) => (JOY_BUTTONS.find((x) => x.id === d) || {}).label).join(', '));
+            render(); const again = body.querySelector(`[data-joy="${ab.id}"]`); if (again) again.focus();
+          });
+        } }, h('span', { text: ab.label }), chips);
+        const clr = h('button', { type: 'button', class: 'hz-x', 'aria-label': 'Quitar botón de ' + ab.label, text: '×', onClick: () => { joystick.setButton(ab.id, []); render(); } });
+        grid.append(h('div', { class: 'hz-joy-bt' }, k, clr));
+      }
+      body.append(grid,
+        h('div', { class: 'hz-actions' }, btn('Valores por defecto de este mando', () => { joystick.resetDevice(); toast('Joystick restablecido'); render(); }, { cls: 'sm warn' })));
+    };
+
+    const tick = () => {
+      if (!alive) return;
+      if (joystick) {
+        joystick.poll();                                   // también resuelve la detección y registra la calibración
+        const pads = joystick.list(), act = joystick.active;
+        const nsig = pads.map((p) => p.index + p.id).join('|') + '#' + (act ? act.index : -1);
+        if (nsig !== sig) render();
+        const r = joystick.raw();
+        if (r) for (const f of live) f(r);
+      }
+      raf = raF(tick);
+    };
+    render();
+    raf = raF(tick);
+    const el = panel('Joystick / mando', 'Palanca, pedales, acelerador y botones. Los cambios se guardan solos para cada dispositivo.', body, h('div', { class: 'hz-actions' }, backBtn()), footer());
+    return { el, onLeave: () => { alive = false; caF(raf); stopDetect(); if (joystick && joystick.calibration) joystick.calibrationCancel(); } };
   };
 
   // ============ Calidad gráfica y pantalla ============
@@ -389,7 +552,7 @@ export function createUI({ root, engine = null, storage = null, input = null, do
     const el = h('div', { class: 'hz-panel narrow' }, h('h2', { text: 'Pausa' }), h('p', { class: 'sub', text: 'Simulación detenida.' }),
       h('div', { class: 'hz-menu' }, first,
         btn('Reiniciar vuelo', () => { hideAll(); emit('restart'); }, { sub: 'R' }),
-        btn('Controles', () => go('controls')), btn('Calidad gráfica', () => go('quality')), btn('Ayuda', () => go('help')),
+        btn('Controles', () => go('controls')), btn('Joystick / mando', () => go('joystick')), btn('Calidad gráfica', () => go('quality')), btn('Ayuda', () => go('help')),
         btn('Volver al menú principal', () => { context = 'menu'; stack = []; emit('menu'); go('main', false); }, { cls: 'warn' })),
       footer());
     return { el, focus: first };
@@ -450,6 +613,8 @@ export function createUI({ root, engine = null, storage = null, input = null, do
     showPause() { context = 'pause'; stack = []; hideAll(); go('pause', false); },
     showScreen(name) { if (name === 'runway') name = 'route'; if (screens[name]) { stack = []; go(name, false); } },
     hideAll,
+    resume,
+    get currentScreen() { return current ? current.name : null; },
     toast,
     attachInput(i) { input = i; },
     /** FOV vertical (°) de la cámara de piloto, para que la escalera de cabeceo del HUD sea conforme con el paisaje. */

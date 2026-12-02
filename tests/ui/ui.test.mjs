@@ -23,29 +23,29 @@ class Syn { constructor() { this.kind = 'syn'; } }
 class Tile { constructor() { this.kind = 'tile'; } }
 
 const sleep = (ms = 5) => new Promise((r) => setTimeout(r, ms));
-function setup({ engine = { MapView: MockMapView, SyntheticSource: Syn, TileSource: Tile }, storage = memStorage(), withInput = true } = {}) {
+function setup({ engine = { MapView: MockMapView, SyntheticSource: Syn, TileSource: Tile }, storage = memStorage(), withInput = true, joystick = null } = {}) {
   MockMapView.instances.length = 0;
   const dom = makeDom();
   const win = dom.window;
   win.HTMLCanvasElement.prototype.getContext = () => mockCtx();
   const root = win.document.getElementById('root');
   const input = withInput ? createInput({ target: win.document.body, storage }) : null;
-  const ui = createUI({ root, engine, storage, input });
+  const ui = createUI({ root, engine, storage, input, joystick });
   return { dom, win, doc: win.document, root, ui, input, storage };
 }
 const btnByText = (doc, t) => Array.from(doc.querySelectorAll('button')).find((b) => b.textContent.includes(t));
 const press = (win, key, target) => { const e = new win.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); (target || win.document.activeElement || win.document.body).dispatchEvent(e); return e; };
 
-test('menú principal: las seis entradas, foco en Volar, navegación con ↑/↓', () => {
+test('menú principal: las siete entradas, foco en Volar, navegación con ↑/↓', () => {
   const { ui, doc, win } = setup();
   ui.showMainMenu();
-  const labels = ['Volar', 'Ruta del convoy', 'Controles', 'Calidad gráfica', 'Hora del día y clima', 'Ayuda'];
+  const labels = ['Volar', 'Ruta del convoy', 'Controles', 'Joystick / mando', 'Calidad gráfica', 'Hora del día y clima', 'Ayuda'];
   const btns = Array.from(doc.querySelectorAll('.hz-menu button'));
-  assert.equal(btns.length, 6);
+  assert.equal(btns.length, 7);
   labels.forEach((l, i) => assert.ok(btns[i].textContent.startsWith(l), l));
   assert.equal(doc.activeElement, btns[0]);
   press(win, 'ArrowDown'); assert.equal(doc.activeElement, btns[1]);
-  press(win, 'ArrowUp'); press(win, 'ArrowUp'); assert.equal(doc.activeElement, btns[5], 'circular');
+  press(win, 'ArrowUp'); press(win, 'ArrowUp'); assert.equal(doc.activeElement, btns[6], 'circular');
   assert.ok(ui.isOpen);
   ui.hideAll(); assert.equal(ui.isOpen, false);
 });
@@ -333,4 +333,36 @@ test('clima: sin "pista mojada"; HUD acepta el 4.º parámetro extra', () => {
   ui.hud.setMode('weapon'); assert.equal(ui.hud.mode, 'weapon');
   ui.hud.update({ att: {}, air: {}, engine: {}, gear: {}, flags: {}, warnings: [] }, {}, 0.016, { gun: { ammo: 1150 }, missiles: { left: 4 }, targets: [] });
   assert.equal(ui.hud.errors, 0);
+});
+
+import { createJoystick } from '../../src/input/gamepad.js';
+test('pantalla del joystick: sin mando muestra el aviso; con mando lista ejes, detecta y asigna botones', async () => {
+  const pad = { index: 0, id: 'Thrustmaster T.16000M (Vendor: 044f Product: b10a)', mapping: '', connected: true, axes: [0, 0, 0, 0, 0, 0], buttons: Array.from({ length: 12 }, () => ({ pressed: false, value: 0 })) };
+  let pads = [];
+  const joy = createJoystick({ getGamepads: () => pads, storage: memStorage() });
+  const { ui, doc, win } = setup({ joystick: joy });
+  ui.showMainMenu();
+  btnByText(doc, 'Joystick / mando').click();
+  assert.equal(ui.currentScreen, 'joystick');
+  assert.ok(doc.querySelector('.hz-joy-empty'), 'aviso sin mando');
+  pads = [pad];
+  await new Promise((r) => setTimeout(r, 120));               // la pantalla se refresca sola
+  assert.ok(!doc.querySelector('.hz-joy-empty'));
+  assert.equal(doc.querySelectorAll('.hz-joy-axis').length, 4, 'alabeo, cabeceo, pedales y acelerador');
+  assert.equal(doc.querySelectorAll('.hz-joy-raw .r').length, 6);
+  assert.ok(!/\bnull\b/.test(doc.querySelector('.hz-screen').textContent), 'sin «null» sueltos');
+  // detectar el eje de pedales moviendo el eje 3
+  Array.from(doc.querySelectorAll('.hz-joy-axis'))[2].querySelector('.ctl .hz-btn').click();
+  pad.axes[3] = 0.9;
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(joy.getConfig().axes.yaw.axis, 3);
+  pad.axes[3] = 0;
+  // asignar el botón 9 al misil
+  doc.querySelector('[data-joy="missile"]').click();
+  pad.buttons[9].pressed = true;
+  await new Promise((r) => setTimeout(r, 120));
+  pad.buttons[9].pressed = false;
+  assert.deepEqual(joy.getConfig().buttons.missile, [9]);
+  assert.ok(doc.querySelector('[data-joy="missile"]').textContent.includes('Botón 9'));
+  ui.hideAll();
 });
