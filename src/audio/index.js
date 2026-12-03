@@ -9,7 +9,7 @@ const sm = (cur, target, dt, tau) => cur + (target - cur) * (1 - Math.exp(-dt / 
 export function createAudio({ AudioContextClass } = {}) {
   const AC = AudioContextClass !== undefined ? AudioContextClass : (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext));
   const api = { supported: !!AC, volume: 0.7, muted: false, ctx: null };
-  if (!AC) { Object.assign(api, { gun() {}, event() {}, impacts() {}, crack() {}, soundSpeed: () => SOUND_C, resume() {}, update() {}, setVolume() {}, setMuted() {}, toggleMute() { return false; }, stop() {}, reset() {} }); return api; }
+  if (!AC) { Object.assign(api, { gun() {}, event() {}, impacts() {}, crack() {}, setProfile() {}, setGunRate() {}, soundSpeed: () => SOUND_C, resume() {}, update() {}, setVolume() {}, setMuted() {}, toggleMute() { return false; }, stop() {}, reset() {} }); return api; }
 
   let ctx = null, g = null, running = false;
   const smooth = { rpm: 0, thr: 0, wind: 0, roll: 0, rcs: 0, down: 0, skid: 0, gearMotor: 0, dop: 1, dist: 0 };
@@ -40,6 +40,17 @@ export function createAudio({ AudioContextClass } = {}) {
         const thump = Math.sin(2 * Math.PI * f * tt) * Math.exp(-tt / 0.014) * 1.1;
         d[j] += amp * (crack + thump);
       }
+    }
+    let m = 0; for (let i = 0; i < n; i++) m = Math.max(m, Math.abs(d[i])); for (let i = 0; i < n; i++) d[i] /= m || 1;
+    return buf;
+  }
+  /** 2 s de crepitar: impulsos al azar (~70/s) con caída de 2–6 ms, para el chorro de un turborreactor a pleno empuje. */
+  function crackleBuffer(c) {
+    const sr = c.sampleRate, n = sr * 2, buf = c.createBuffer(1, n, sr), d = buf.getChannelData(0);
+    let seed = 777; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    for (let k = 0; k < 140; k++) {
+      const t0 = Math.floor(rnd() * n), amp = 0.3 + rnd() * 0.7, tau = 0.002 + rnd() * 0.004;
+      for (let i = 0; i < sr * tau * 5; i++) d[(t0 + i) % n] += amp * (rnd() * 2 - 1) * Math.exp(-i / (sr * tau));
     }
     let m = 0; for (let i = 0; i < n; i++) m = Math.max(m, Math.abs(d[i])); for (let i = 0; i < n; i++) d[i] /= m || 1;
     return buf;
@@ -91,7 +102,12 @@ export function createAudio({ AudioContextClass } = {}) {
     N.whine = ctx.createOscillator(); N.whine.type = 'sine'; N.whine.frequency.value = 2000;
     N.whine2 = ctx.createOscillator(); N.whine2.type = 'triangle'; N.whine2.frequency.value = 3000;
     N.whineG = ctx.createGain(); N.whineG.gain.value = 0;
-    const wbp = biquad(ctx, 'bandpass', 3000, 1.5); N.whine.connect(wbp); N.whine2.connect(wbp); wbp.connect(N.whineG); N.whineG.connect(bus); N.whine.start(); N.whine2.start();
+    const wbp = biquad(ctx, 'bandpass', 3000, 1.5); N.whine.connect(wbp); N.whine2.connect(wbp); wbp.connect(N.whineG); N.whineG.connect(bus); N.whine.start(); N.whine2.start(); N.whineBP = wbp;
+    // --- turborreactor (perfil 'turbojet'): crepitar del chorro (impulsos al azar) y trueno grave
+    N.crackSrc = ctx.createBufferSource(); N.crackSrc.buffer = crackleBuffer(ctx); N.crackSrc.loop = true; N.crackSrc.start();
+    N.crackLP = biquad(ctx, 'lowpass', 2600, 0.7); N.crackHP = biquad(ctx, 'highpass', 90, 0.7); N.crackG = ctx.createGain(); N.crackG.gain.value = 0;
+    N.crackSrc.connect(N.crackHP); N.crackHP.connect(N.crackLP); N.crackLP.connect(N.crackG); N.crackG.connect(bus);
+    N.thunderLP = biquad(ctx, 'lowpass', 90, 1.2); N.thunderG = chain(ctx, ns(), [N.thunderLP], 0); N.thunderG.connect(bus);
     // --- GAU-8/A: tren de pulsos real (65 disparos/s), cada disparo = chasquido + golpe grave. Distorsión suave para el "desgarro".
     N.gunBuf = gunPulseBuffer(ctx);
     N.gunSrc = ctx.createBufferSource(); N.gunSrc.buffer = N.gunBuf; N.gunSrc.loop = true; N.gunSrc.start();
@@ -131,6 +147,14 @@ export function createAudio({ AudioContextClass } = {}) {
     running = true; applyMaster();
   };
   function applyMaster() { if (!g) return; const v = api.muted ? 0 : api.volume; g.gain.setTargetAtTime(v * v * 1.0, ctx.currentTime, 0.05); }
+  /**
+   * Perfil del motor: 'turbofan' (A-10: silbido agudo del fan) o 'turbojet' (Schwalbe-X: aullido más grave,
+   * rugido mucho más fuerte, crepitar y trueno). thrustRefN = empuje total a pleno (escala del rugido).
+   */
+  let profile = 'turbofan', thrustRefN = 90000, gunRateK = 1;
+  api.setProfile = (name, { thrustRef } = {}) => { profile = name === 'turbojet' ? 'turbojet' : 'turbofan'; thrustRefN = thrustRef || (profile === 'turbojet' ? 130000 : 90000); };
+  /** Ritmo del cañón (disparos/s) respecto del GAU-8 (65/s): el tren de pulsos se reproduce más lento o más rápido. */
+  api.setGunRate = (rate) => { gunRateK = Math.max(0.3, Math.min(2, (rate || 65) / 65)); };
   api.setVolume = (v) => { api.volume = clamp(+v || 0, 0, 1); applyMaster(); };
   api.setMuted = (m) => { api.muted = !!m; applyMaster(); };
   api.toggleMute = () => { api.setMuted(!api.muted); return api.muted; };
@@ -145,7 +169,7 @@ export function createAudio({ AudioContextClass } = {}) {
     dt = clamp(dt || 0.016, 0.001, 0.2);
     const t = ctx.currentTime, e = state.engine || {}, nz = state.nozzles || {}, air = state.air || {}, fl = state.flags || {};
     const rpm = clamp((e.rpmPct || 0) / 100, 0, 1.1);
-    const thrustRef = 90000, thr = clamp((e.thrustN || 0) / thrustRef, 0, 1.2);
+    const thrustRef = thrustRefN, thr = clamp((e.thrustN || 0) / thrustRef, 0, 1.3), jet = profile === 'turbojet';
     smooth.rpm = sm(smooth.rpm, rpm, dt, 0.35); smooth.thr = sm(smooth.thr, thr, dt, 0.25);
 
     // geometría del oyente (solo cámara de mundo): distancia y Doppler
@@ -179,9 +203,17 @@ export function createAudio({ AudioContextClass } = {}) {
     const fanHz = (350 + smooth.rpm * 1800) * d;
     for (const f of N.fan) f.o.frequency.setTargetAtTime(fanHz * f.mult, t, 0.05);
     N.fanG.gain.setTargetAtTime((0.25 + smooth.thr * 0.5) * (smooth.rpm > 0.05 ? 1 : 0) * cabinFan, t, 0.1);
-    const whHz = (1400 + smooth.rpm * 2600) * d;
-    N.whine.frequency.setTargetAtTime(whHz, t, 0.08); N.whine2.frequency.setTargetAtTime(whHz * 1.51, t, 0.08);
-    N.whineG.gain.setTargetAtTime((smooth.rpm > 0.05 ? 0.05 + smooth.rpm * 0.09 : 0) * (mode === 'pilot' ? 0.45 : 1), t, 0.1);
+    const whHz = (jet ? 380 + smooth.rpm * 1500 : 1400 + smooth.rpm * 2600) * d;
+    N.whine.frequency.setTargetAtTime(whHz, t, 0.08); N.whine2.frequency.setTargetAtTime(whHz * (jet ? 2.02 : 1.51), t, 0.08);
+    N.whineBP.frequency.setTargetAtTime(jet ? 900 + smooth.rpm * 1600 : 3000, t, 0.1);
+    N.whineG.gain.setTargetAtTime((smooth.rpm > 0.05 ? 0.05 + smooth.rpm * 0.09 : 0) * (mode === 'pilot' ? 0.45 : 1) * (jet ? 1.3 : 1), t, 0.1);
+    // turborreactor: rugido extra, crepitar y trueno que crecen con el empuje (afuera mucho más que en cabina)
+    const jt = jet && smooth.rpm > 0.05 ? smooth.thr : 0, outside = mode === 'pilot' ? 0.45 : 1;
+    N.crackG.gain.setTargetAtTime(jt * jt * 0.55 * outside, t, 0.06);
+    N.crackSrc.playbackRate.setTargetAtTime((0.7 + jt * 0.6) * d, t, 0.1);
+    N.thunderG.gain.setTargetAtTime(jt * 0.9 * (mode === 'pilot' ? 0.7 : 1), t, 0.08);
+    if (jet) N.roarG.gain.setTargetAtTime((0.06 + smooth.thr * 1.1) * 0.6 * run * (smooth.rpm > 0.05 ? 1 : 0), t, 0.05);
+    if (jet) N.fanG.gain.setTargetAtTime((0.08 + smooth.thr * 0.2) * (smooth.rpm > 0.05 ? 1 : 0) * cabinFan, t, 0.1);
 
     // chorro hacia abajo: toberas giradas y poca altura => grave turbulento (más fuerte en efecto suelo)
     const noz = clamp(((nz.angleDeg || 0) / 90), 0, 1.1), agl = air.altAglM ?? 100;
@@ -281,7 +313,7 @@ export function createAudio({ AudioContextClass } = {}) {
     }
     // filtro: en cabina se oye a través de la estructura (más grave y saturado); afuera más brillante
     N.gunLP.frequency.setTargetAtTime(pilot ? 1500 : view.mode === 'world' ? 3500 : 6500, now, 0.05);
-    N.gunSrc.playbackRate.setTargetAtTime(0.92 + 0.08 * Math.max(0, Math.min(1, spin)), now, 0.05);
+    N.gunSrc.playbackRate.setTargetAtTime((0.92 + 0.08 * Math.max(0, Math.min(1, spin))) * gunRateK, now, 0.05);
     N.spinG.gain.setTargetAtTime(spin > 0.02 && !firing ? (pilot ? 0.12 : 0.06) * spin : 0, now, 0.05);
     N.spin.frequency.setTargetAtTime(40 + spin * 140, now, 0.05);
   };

@@ -11,6 +11,12 @@ import { loadSettings, saveSettings, buildConfig, sanitize, LIMITS } from './set
 import { ACTIONS, codeLabel } from '../input/index.js';
 import { JOY_AXES, JOY_BUTTONS } from '../input/gamepad.js';
 
+/** Aeronaves para el menú (texto; la carga real está en src/aircraft/registry.js). */
+const AIRCRAFT_INFO = {
+  a10: { id: 'a10', short: 'A-10C', desc: 'A-10C Thunderbolt II: ataque a tierra, blindado, lento y estable. 2 × TF34 de 40 kN.', mavHint: 'Hasta 4 en las estaciones de las alas. El cañón GAU-8/A siempre lleva 1 150 cartuchos.', fuelHint: 'Interno máx. 4 853 kg.' },
+  schwalbe: { id: 'schwalbe', short: 'Schwalbe-X', desc: 'Concepto estilo Me 262 con empuje desmesurado: 2 × 65 kN (≈ 7 veces el original), empuje/peso ≈ 1,8. Trepa en vertical y roza Mach 1.', mavHint: 'Hasta 4 bajo las alas. 4 cañones de 30 mm en la nariz con 400 disparos.', fuelHint: 'Interno máx. 2 600 kg (a pleno empuje dura ≈ 9 min).' },
+};
+
 export { createHud } from './hud.js';
 export * from './geo.js';
 export { loadSettings, saveSettings, buildConfig, sanitize, defaultSettings, SETTINGS_KEY, LIMITS } from './settings.js';
@@ -128,6 +134,8 @@ export function createUI({ root, engine = null, storage = null, input = null, jo
     const go_ = btn('Iniciar vuelo', () => start(), { cls: 'primary' });
     const goVR = btn('Iniciar en modo VR', () => start({ vr: true }), { sub: 'Carga el mundo y te pide entrar en VR' });
     const ms = settings.mission, L = LIMITS;
+    const ai = AIRCRAFT_INFO[settings.aircraft] || AIRCRAFT_INFO.a10;
+    const acDesc = h('span', { text: ai.desc }), mavHint = h('span', { text: ai.mavHint }), fuelHint = h('span', { text: ai.fuelHint });
     const sl = (label, key, step, fmt, get, set, hint) => row(label, slider({ min: L[key][0], max: L[key][1], step, value: get(), fmt, label, onInput: (v) => { set(v); save(); } }), hint);
     const el = panel('Preparación del vuelo', 'Misión, condición inicial y ayudas. Se empieza siempre en vuelo. Los ajustes se guardan.',
       status,
@@ -140,8 +148,9 @@ export function createUI({ root, engine = null, storage = null, input = null, jo
       sl('Altitud inicial', 'startAltFt', 100, (v) => comma(v, 0) + ' ft', () => ms.startAltFt, (v) => { ms.startAltFt = v; }),
       sl('Velocidad inicial', 'startSpeedKt', 10, (v) => v + ' kt', () => ms.startSpeedKt, (v) => { ms.startSpeedKt = v; }),
       h('h3', { text: 'Avión' }),
-      sl('Mavericks (AGM-65)', 'mavericks', 1, (v) => String(Math.round(v)), () => ms.loadout.mavericks, (v) => { ms.loadout.mavericks = Math.round(v); }, 'El cañón GAU-8/A siempre lleva 1 150 cartuchos.'),
-      sl('Combustible', 'fuelKg', 50, (v) => comma(v, 0) + ' kg', () => settings.fuelKg, (v) => { settings.fuelKg = v; }, 'Interno máx. 4 853 kg.'),
+      row('Avión', segment(Object.values(AIRCRAFT_INFO).map((a) => ({ v: a.id, label: a.short })), settings.aircraft, (v) => { settings.aircraft = v; save(); acDesc.textContent = AIRCRAFT_INFO[v].desc; mavHint.textContent = AIRCRAFT_INFO[v].mavHint; fuelHint.textContent = AIRCRAFT_INFO[v].fuelHint; }, 'Avión'), acDesc),
+      sl('Mavericks (AGM-65)', 'mavericks', 1, (v) => String(Math.round(v)), () => ms.loadout.mavericks, (v) => { ms.loadout.mavericks = Math.round(v); }, mavHint),
+      sl('Combustible', 'fuelKg', 50, (v) => comma(v, 0) + ' kg', () => settings.fuelKg, (v) => { settings.fuelKg = v; }, fuelHint),
       row('Aumento de estabilidad (SAS)', slider({ min: 0, max: 1, step: 0.05, value: settings.assist.stabilityAug, fmt: (v) => Math.round(v * 100) + ' %', label: 'Aumento de estabilidad', onInput: (v) => { settings.assist.stabilityAug = v; save(); } }), 'El A-10C real tiene SAS de cabeceo y guiñada.'),
       row('Cámara inicial', segment([{ v: 'pilot', label: 'Piloto' }, { v: 'chase', label: 'Persecución' }, { v: 'world', label: 'Mundo' }], settings.camera, (v) => { settings.camera = v; save(); }, 'Cámara')),
       h('div', { class: 'hz-actions' }, go_, goVR, backBtn()),

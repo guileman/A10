@@ -53,7 +53,7 @@ export function makeDom(doc) {
     return wrap;
   };
 
-  const row = (label, control, hint) => h('div', { class: 'hz-row' }, h('label', { class: 'lbl', text: label }), control, hint ? h('div', { class: 'hint', text: hint }) : null);
+  const row = (label, control, hint) => h('div', { class: 'hz-row' }, h('label', { class: 'lbl', text: label }), control, hint ? h('div', { class: 'hint' }, hint) : null);
 
   /** Campo de texto numérico (acepta coma o punto). onCommit(number|NaN) en 'change'/Enter. */
   const numField = ({ value, onCommit, label, inputmode = 'decimal' }) => {

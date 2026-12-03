@@ -6,6 +6,10 @@
 
 Simulador del A-10C sobre mapa real (satélite + relieve + OSM). Empieza en vuelo; el objetivo es un convoy (tanques, blindados y camiones) que recorre una ruta A→B. Armas: cañón GAU-8/A y AGM-65 Maverick. Física de cuerpo rígido con dos TF34 (`docs/PHYSICS_A10.md`), menús y HUD (`docs/UI.md`), malla (`docs/MESH.md`), VR por WebXR (Quest 2 / Rift S).
 
+**Dos aviones** (menú Volar → Avión): el **A-10C** y el **Schwalbe-X**, un concepto estilo Me 262 con dos turborreactores bajo las alas y empuje desmesurado (2 × 65 kN, empuje/peso ≈ 1,8; trepa en vertical y roza Mach 1). Ver `docs/SCHWALBE.md`.
+
+![Schwalbe-X](docs/renders/schwalbe-3-4.png)
+
 Mouse (por defecto): adelante/atrás = cabeceo, izq./der. = alabeo; la palanca queda donde la dejás (indicador «PALANCA» en el HUD); Q o botón central = centrar; primer clic = tomar el mouse, luego botón izq. = cañón; M activa/desactiva.
 
 Armas: Espacio = cañón · L = bloquear · Enter = Maverick · U = desbloquear · K = aerofreno · C = cámara · P/Esc = pausa.

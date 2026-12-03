@@ -19,8 +19,10 @@ export const GUN = {
 export const MISSILE = { massKg: 210, speed: 320, accel: 70, drop: 0.35, turnRate: 0.42 /* rad/s */, lockCone: 0.105 /* ~6° */, lockRange: 10000, lockTime: 0.6, hitR: 6, splashR: 16, damage: 260, life: 45 };
 
 export class WeaponSystem {
-  constructor({ geometry, mavericks = 4, seed = 3 } = {}) {
+  constructor({ geometry, mavericks = 4, seed = 3, gun = null } = {}) {
     this.geom = geometry || {};
+    /** Parámetros del cañón (por defecto el GAU-8/A del A-10; cada avión puede pasar los suyos). */
+    this.gun = { ...GUN, ...(gun || {}) };
     this.rnd = mulberry32(seed);
     this.muzzle = (this.geom.gun && this.geom.gun.muzzle) || [8.1, -0.72, 0];
     // estaciones para Mavericks: las exteriores primero (pares simétricos)
@@ -31,7 +33,7 @@ export class WeaponSystem {
   }
   reset({ mavericks = this.loadMav ?? 4 } = {}) {
     this.loadMav = mavericks;
-    this.ammo = GUN.rounds; this.spin = 0; this.fireAcc = 0; this.firing = false;
+    this.ammo = this.gun.rounds; this.spin = 0; this.fireAcc = 0; this.firing = false;
     this.rounds = []; this.missiles = []; this.events = [];
     this.lockTarget = null; this.lockProgress = 0;
     // reparto alternado izquierda/derecha
@@ -92,10 +94,10 @@ export class WeaponSystem {
   ccipGun(s, world, out = [0, 0, 0]) {
     const p = this._worldPoint(s, this.muzzle, [0, 0, 0]);
     const d = rot(s.quat, [1, 0, 0]);
-    let vx = s.vel[0] + d[0] * GUN.muzzleVel, vy = s.vel[1] + d[1] * GUN.muzzleVel, vz = s.vel[2] + d[2] * GUN.muzzleVel;
+    let vx = s.vel[0] + d[0] * this.gun.muzzleVel, vy = s.vel[1] + d[1] * this.gun.muzzleVel, vz = s.vel[2] + d[2] * this.gun.muzzleVel;
     const h = 0.02;
     for (let i = 0; i < 300; i++) {
-      const sp = Math.hypot(vx, vy, vz), k = Math.exp(-GUN.decel * sp * h);
+      const sp = Math.hypot(vx, vy, vz), k = Math.exp(-this.gun.decel * sp * h);
       vx *= k; vz *= k; vy = vy * k - G * h;
       const nx = p[0] + vx * h, ny = p[1] + vy * h, nz = p[2] + vz * h;
       const gh = world.height(nx, nz);
@@ -111,32 +113,32 @@ export class WeaponSystem {
    */
   step(dt, s, controls, world, convoy, sim) {
     const want = !!(controls && controls.triggerGun) && this.ammo > 0 && !(s.flags && s.flags.crashed);
-    this.spin = Math.max(0, Math.min(1, this.spin + (want ? dt / GUN.spinUp : -dt / 0.6)));
+    this.spin = Math.max(0, Math.min(1, this.spin + (want ? dt / this.gun.spinUp : -dt / 0.6)));
     const firing = want && this.spin > 0.75;
     if (firing !== this.firing && sim) {
-      if (firing) sim.setExternalForce('gunRecoil', { forceBody: [-GUN.recoilN, 0, 0], vibration: { frac: 0.3, hz: GUN.rate } });
+      if (firing) sim.setExternalForce('gunRecoil', { forceBody: [-this.gun.recoilN, 0, 0], vibration: { frac: 0.3, hz: this.gun.rate } });
       else sim.clearExternalForce('gunRecoil');
       this.events.push({ type: firing ? 'gunStart' : 'gunStop' });
     }
     this.firing = firing;
     if (firing) {
-      this.fireAcc += dt * GUN.rate;
+      this.fireAcc += dt * this.gun.rate;
       const d = rot(s.quat, [1, 0, 0]), up = rot(s.quat, [0, 1, 0]), rt = rot(s.quat, [0, 0, 1]);
       const m0 = this._worldPoint(s, this.muzzle, [0, 0, 0]);
       while (this.fireAcc >= 1 && this.ammo > 0) {
         this.fireAcc -= 1; this.ammo--;
-        const a = this.rnd() * Math.PI * 2, r = GUN.spread * Math.sqrt(this.rnd());
+        const a = this.rnd() * Math.PI * 2, r = this.gun.spread * Math.sqrt(this.rnd());
         const ex = Math.cos(a) * r, ey = Math.sin(a) * r;
         const dir = [d[0] + up[0] * ey + rt[0] * ex, d[1] + up[1] * ey + rt[1] * ex, d[2] + up[2] * ey + rt[2] * ex];
         // avance sub-cuadro para que la ráfaga no salga "en bloque"
         const lead = this.rnd() * dt;
         this.rounds.push({
           pos: [m0[0] + s.vel[0] * lead, m0[1] + s.vel[1] * lead, m0[2] + s.vel[2] * lead],
-          vel: [s.vel[0] + dir[0] * GUN.muzzleVel, s.vel[1] + dir[1] * GUN.muzzleVel, s.vel[2] + dir[2] * GUN.muzzleVel],
+          vel: [s.vel[0] + dir[0] * this.gun.muzzleVel, s.vel[1] + dir[1] * this.gun.muzzleVel, s.vel[2] + dir[2] * this.gun.muzzleVel],
           t: 0, prev: m0.slice(),
         });
       }
-      if (sim && (this._ammoSync = (this._ammoSync || 0) + dt) > 0.5) { this._ammoSync = 0; sim.setAmmoKg(this.ammo * GUN.roundKg); }
+      if (sim && (this._ammoSync = (this._ammoSync || 0) + dt) > 0.5) { this._ammoSync = 0; sim.setAmmoKg(this.ammo * this.gun.roundKg); }
     } else this.fireAcc = Math.min(this.fireAcc, 1);
     if (this.ammo <= 0 && this.firing === false && want === false) { /* sin munición */ }
 
@@ -163,7 +165,7 @@ export class WeaponSystem {
       let sub = Math.max(1, Math.ceil(dt / 0.02)), h = dt / sub, dead = false;
       for (let k = 0; k < sub && !dead; k++) {
         const p = r.pos, v = r.vel;
-        const sp = Math.hypot(v[0], v[1], v[2]), f = Math.exp(-GUN.decel * sp * h);
+        const sp = Math.hypot(v[0], v[1], v[2]), f = Math.exp(-this.gun.decel * sp * h);
         v[0] *= f; v[2] *= f; v[1] = v[1] * f - G * h;
         const nx = p[0] + v[0] * h, ny = p[1] + v[1] * h, nz = p[2] + v[2] * h;
         // vehículos: segmento contra esfera
@@ -177,7 +179,7 @@ export class WeaponSystem {
           const qx = ax + bx * t, qy = ay + by * t, qz = az + bz * t;
           if (qx * qx + qy * qy * 2 + qz * qz < veh.radius * veh.radius) {
             const hp = [p[0] + bx * t, p[1] + by * t, p[2] + bz * t];
-            if (convoy) convoy.damage(veh, GUN.damage, 'gun');
+            if (convoy) convoy.damage(veh, this.gun.damage, 'gun');
             this.events.push({ type: 'hit', pos: hp, vehicle: veh });
             dead = true; break;
           }
@@ -190,14 +192,14 @@ export class WeaponSystem {
           for (const veh of vehicles) {
             if (veh.state === 'destroyed' || veh.state === 'burning') continue;
             const d = Math.hypot(veh.pos[0] - nx, veh.pos[2] - nz);
-            if (d < veh.radius + 2.5 && convoy) convoy.damage(veh, GUN.damage * 0.25, 'gun');
+            if (d < veh.radius + 2.5 && convoy) convoy.damage(veh, this.gun.damage * 0.25, 'gun');
           }
           dead = true; break;
         }
         r.prev[0] = p[0]; r.prev[1] = p[1]; r.prev[2] = p[2];
         p[0] = nx; p[1] = ny; p[2] = nz;
       }
-      if (dead || r.t > GUN.maxLife) { R[i] = R[R.length - 1]; R.pop(); }
+      if (dead || r.t > this.gun.maxLife) { R[i] = R[R.length - 1]; R.pop(); }
     }
   }
 

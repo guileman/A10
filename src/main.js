@@ -1,12 +1,10 @@
 // Simulador del A-10C — orquestación: mundo real (motor del rally) + física + modelo + armas + convoy + cámaras + UI.
 import { Vector3, GLTFLoader } from 'three';
 import { A10Sim, loadA10Geometry } from './physics/index.js';
-import A10_GEOMETRY from './physics/a10.geometry.json';
 import { createConvoy } from './game/targets.js';
 import { WeaponSystem } from './game/weapons.js';
 import { createCombatView, toScreen } from './game/render.js';
 import { createRecorder, createMoments, groundCameraPos, frameShot } from './game/replay.js';
-import { loadA10Model } from './aircraft/a10model.js';
 import { routePath, areaOptions, routeFrame, physicsWorld } from './world/area.js';
 import { createInput } from './input/index.js';
 import { createCameraRig } from './camera/index.js';
@@ -14,6 +12,7 @@ import { createUI } from './ui/index.js';
 import { createAudio } from './audio/index.js';
 import { createVR } from './xr/vr.js';
 import { createJoystick } from './input/gamepad.js';
+import { getAircraft } from './aircraft/registry.js';
 import MENU_BG from '../assets/brand/menu-bg.jpg';
 
 // Portada (A-10 sobre el desierto) como fondo de los menús y de la pantalla de carga; la pausa sigue mostrando el vuelo.
@@ -83,24 +82,26 @@ async function startFlight(cfg) {
     const rf = routeFrame(aoi);
     const mid = [(rf.a[0] + rf.b[0]) / 2, (rf.a[1] + rf.b[1]) / 2];
     scene.prewarm(new Vector3(mid[0], world.height(mid[0], mid[1]) + 50, mid[1]));
-    ui.setLoading(0.93, 'Cargando el A-10…');
-    const model = await loadA10Model(GLTFLoader);
+    const AC = getAircraft(cfg.aircraft);
+    ui.setLoading(0.93, `Cargando el ${AC.short}…`);
+    const model = await AC.loadModel(GLTFLoader);
     scene.scene.add(model.group);
-    const geom = loadA10Geometry(A10_GEOMETRY);
-    geom.cgModel = [0.32, (geom.cgModel && geom.cgModel[1]) || 0, 0];   // CG algo adelante del eje principal (≈14 % de carga en la proa)
-    const sim = new A10Sim({ geometry: geom, seed: 1 });
+    const geom = AC.fixGeometry(loadA10Geometry(AC.geometry));
+    const sim = new A10Sim({ params: AC.params, geometry: geom, seed: 1 });
+    audio.setProfile(AC.audio, { thrustRef: 2 * sim.p.engine.staticThrustN });
     model.setEye(sim.geom.eyeModel);
     const pw = physicsWorld(world);
     sim.setWorld(pw);
     const env = cfg.environment || {}; sim.setEnvironment(env);
     const mission = cfg.mission || {};
-    const weapons = new WeaponSystem({ geometry: sim.geom, mavericks: (mission.loadout && mission.loadout.mavericks) ?? 4 });
+    const weapons = new WeaponSystem({ geometry: sim.geom, mavericks: (mission.loadout && mission.loadout.mavericks) ?? 4, gun: AC.gun });
+    audio.setGunRate(weapons.gun.rate);
     const combat = createCombatView(scene.scene, { maverickTemplate: model.maverickTemplate });
     const rig = createCameraRig({ camera: scene.camera, world: pw, aircraft: { group: model.group, eyeLocal: model.eyeLocal } });
     rig.setMode(cfg.camera || 'pilot');
     const vr = createVR({ renderer: scene.renderer, scene: scene.scene, camera: scene.camera, input, hudOptions: { scale: 1, color: (cfg.hud && cfg.hud.color) || 'verde' } });
     vr.onAction = (n) => weaponAction(n);
-    game = { vr, cfg, world, pw, aoi, scene, model, sim, rig, rf, weapons, combat, convoy: null, paused: false, last: performance.now(), t: 0, focus: new Vector3(), crashT: 0, rec: createRecorder({ seconds: 14 }), moments: createMoments(), burst: { pts: [], hits: 0, lastT: -1 }, replay: null };
+    game = { aircraft: AC, vr, cfg, world, pw, aoi, scene, model, sim, rig, rf, weapons, combat, convoy: null, paused: false, last: performance.now(), t: 0, focus: new Vector3(), crashT: 0, rec: createRecorder({ seconds: 14 }), moments: createMoments(), burst: { pts: [], hits: 0, lastT: -1 }, replay: null };
     resetFlight();
     ui.hud.setMode(rig.mode);
     window.__a10 = window.__harrier = game;

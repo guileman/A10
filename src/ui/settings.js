@@ -20,6 +20,7 @@ const ROUTE_A = { lat: -32.905, lon: -60.93 };
 
 export function defaultSettings() {
   return {
+    aircraft: 'a10',
     source: 'real',
     route: { a: { ...ROUTE_A }, b: destination(ROUTE_A, 270, DEFAULT_ROUTE_LENGTH_M) },
     extentKm: 4,
@@ -72,6 +73,7 @@ export function sanitize(raw) {
       turbulence: clamp(finite(e.turbulence, d.environment.turbulence), 0, 1),
       surfaceWetness: clamp(finite(e.surfaceWetness, 0), 0, 1),
     },
+    aircraft: pick(s.aircraft, ['a10', 'schwalbe'], d.aircraft),
     fuelKg: rng(s.fuelKg, 'fuelKg', d.fuelKg),
     assist: { stabilityAug: clamp(finite(a.stabilityAug, d.assist.stabilityAug), 0, 1) },
     camera: pick(s.camera, CAMERAS, d.camera),
@@ -102,6 +104,7 @@ export function buildConfig(s) {
   const rt = computeRoute(s.route.a, s.route.b);
   const a = { ...s.route.a }, b = { ...s.route.b };
   return {
+    aircraft: s.aircraft || 'a10',
     source: s.source,
     route: { a, b, lengthM: rt.lengthM, bearingTrue: rt.bearingTrue },
     runway: { thr1: { ...a }, thr2: { ...b }, lengthM: rt.lengthM, bearingTrue: rt.bearingTrue, widthM: 8, surface: 'asphalt', designators: false },
